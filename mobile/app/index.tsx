@@ -23,8 +23,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import MapView, { Marker } from "react-native-maps";
 import { SafeAreaView } from "react-native-safe-area-context";
+import DriverMap from "../src/DriverMap";
 import { z } from "zod";
 import {
   collection,
@@ -326,6 +326,7 @@ export function RegistrationScreen() {
   const {
     control,
     getValues,
+    setValue,
     trigger,
     handleSubmit,
   } = useForm<Registration>({
@@ -377,6 +378,7 @@ export function RegistrationScreen() {
     try {
       await actions.requestOtp(getValues("email").trim().toLowerCase(), getValues("fullName").trim());
       setOtpSent(true);
+      setValue("otp", "");
       setCooldown(60);
     } catch (cause) {
       setErrorMessage(cause instanceof Error ? cause.message : "We couldn't send your code.");
@@ -526,9 +528,15 @@ export function RegistrationScreen() {
             <Pressable
               style={[styles.primaryButton, busy && styles.disabled]}
               disabled={busy}
-              onPress={step < 3 ? () => void next() : resumeMode ? () => void submitResume() : () => void handleSubmit((values) => finish(values))()}
+              onPress={step < 3
+                ? () => void next()
+                : resumeMode
+                  ? () => void submitResume()
+                  : otpSent
+                    ? () => void handleSubmit((values) => finish(values))()
+                    : () => void sendOtp()}
             >
-              {busy ? <ActivityIndicator color={navy} /> : <><Text style={styles.primaryButtonText}>{step === 3 ? resumeMode ? "Submit application" : "Verify & submit" : "Continue"}</Text><MaterialCommunityIcons name="arrow-right" size={20} color={navy} /></>}
+              {busy ? <ActivityIndicator color={navy} /> : <><Text style={styles.primaryButtonText}>{step === 3 ? resumeMode ? "Submit application" : otpSent ? "Verify & submit" : "Send code to continue" : "Continue"}</Text><MaterialCommunityIcons name={step === 3 && !resumeMode && !otpSent ? "email-outline" : "arrow-right"} size={20} color={navy} /></>}
             </Pressable>
             {step === 3 ? <Text style={styles.terms}>Your application will be reviewed before you can go online.</Text> : null}
           </View>
@@ -723,9 +731,7 @@ export function DashboardScreen() {
           </View>
         ) : null}
         <View style={styles.mapCard}>
-          <MapView style={styles.map} initialRegion={initialRegion} showsUserLocation={Boolean(location)} showsMyLocationButton={false}>
-            {location ? <Marker coordinate={{ latitude: location.latitude, longitude: location.longitude }} title="Your location" /> : null}
-          </MapView>
+          <DriverMap style={styles.map} initialRegion={initialRegion} location={location} />
           <View style={styles.mapOverlay}><MaterialCommunityIcons name="crosshairs-gps" size={17} color={navy} /><Text style={styles.mapOverlayText}>{location ? "Live location" : "Your area"}</Text></View>
         </View>
         <LinearGradient colors={[navy, navySoft]} style={styles.availabilityCard}>
