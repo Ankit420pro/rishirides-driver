@@ -11,7 +11,7 @@ The mobile app targets Expo SDK 58 and the `asia-south1` Firebase Functions regi
 5. Add the SHA-1 fingerprints for each Android signing certificate (development and release/EAS) to the Android app in Firebase project settings, then download a fresh `google-services.json`.
 6. In Google Cloud Console, find or create a Web OAuth client ID for this Firebase project. Set it as `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID`; do not use the Android OAuth client ID for this value.
 7. Enable the Google Maps SDK for Android and create a restricted Android Maps API key.
-8. Copy `mobile/.env.example` to `mobile/.env` and fill in the Firebase web app settings, Google Web OAuth client ID, and Maps key. Set `GOOGLE_SERVICES_JSON_PATH` to the downloaded file for native Android builds. For iOS, also register the bundle ID and set `GOOGLE_SERVICES_PLIST_PATH`.
+8. Copy `mobile/.env.example` to `mobile/.env` and fill in the Firebase web app settings, `EXPO_PUBLIC_API_URL`, Google Web OAuth client ID, and Maps key. Use `http://localhost:8000/api` for web, `http://10.0.2.2:8000/api` for the Android emulator, or your computer's LAN IP for a physical device. Set `GOOGLE_SERVICES_JSON_PATH` to the downloaded file for native Android builds. For iOS, also register the bundle ID and set `GOOGLE_SERVICES_PLIST_PATH`.
 9. Deploy Firestore and Storage rules and the Cloud Functions from the repository root:
 
    ```sh
@@ -22,9 +22,9 @@ The mobile app targets Expo SDK 58 and the `asia-south1` Firebase Functions regi
 
 The Firebase web API key is public client configuration, not an authorization secret. Restrict its API usage in Google Cloud. Never commit service account keys, `google-services.json`, SMTP credentials, or `.env`.
 
-## Email verification secrets
+## Legacy Firebase email verification secrets
 
-The OTP is six digits, held only in server memory while sending, and stored as an HMAC digest in the `_privateDriverOtps` collection. Firestore rules deny all client access to that collection. It expires after ten minutes, allows five attempts, and requests are limited to one per minute and five per 30 minutes per email. Create a Resend account, verify your sender domain, and configure its API token through Firebase Secret Manager:
+The temporary FastAPI driver registration flow does not use Firebase email verification. The existing Firebase function OTP flow remains available for legacy clients: its OTP is six digits, held only in server memory while sending, and stored as an HMAC digest in the `_privateDriverOtps` collection. Firestore rules deny all client access to that collection. It expires after ten minutes, allows five attempts, and requests are limited to one per minute and five per 30 minutes per email. For legacy clients, create a Resend account, verify your sender domain, and configure its API token through Firebase Secret Manager:
 
 ```sh
 firebase functions:secrets:set DRIVER_OTP_HMAC_SECRET
@@ -44,6 +44,8 @@ Ride documents in `rides/{rideId}` must contain only information safe to show to
 
 Google sign-in and `expo-notifications` need a native development/production build; neither is available in Expo Go. The Google sign-in config plugin adds its native Android/iOS dependencies during prebuild. After setting the OAuth client ID and Firebase native config, rebuild the app (for example with `npx expo run:android` or EAS Build); do not manually add Firebase or Play Services dependencies to generated Gradle files.
 
-Google sign-in is a login option for drivers who already have a driver profile and a Google-linked Firebase Auth account. Driver registration continues to use the email OTP flow. Existing drivers can sign in with email/password and use **Link Google sign-in** from the dashboard to link their Google account. An account with no driver profile is not allowed into the dashboard.
+Google sign-in is a login option for drivers who already have a driver profile and a Google-linked Firebase Auth account. New driver registration currently uses the FastAPI temporary registration endpoints and WhatsApp OTP. This temporary flow verifies a phone number but deliberately does not save registration data, create an account, upload identity documents, or enable login. Existing drivers can sign in with email/password and use **Link Google sign-in** from the dashboard to link their Google account. An account with no driver profile is not allowed into the dashboard.
+
+Run the FastAPI server from `backend/` and configure its WhatsApp Cloud API credentials to deliver OTPs. The temporary OTP state is held only in the API process memory, expires after five minutes, and is lost on server restart. It works without MongoDB, but the rest of the driver app still requires valid Firebase configuration and Firebase-backed login/session services.
 
 The app requests foreground location only and sends location while online or on an active ride; configure a separate background-location disclosure and native background task before enabling background tracking.

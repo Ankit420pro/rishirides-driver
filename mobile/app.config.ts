@@ -1,4 +1,9 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ExpoConfig, ConfigContext } from "expo/config";
+
+const existingConfigFile = (path?: string) =>
+  path && existsSync(resolve(process.cwd(), path)) ? path : undefined;
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -29,8 +34,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     adaptiveIcon: {
       backgroundColor: "#F5BE35",
     },
-    ...(process.env.GOOGLE_SERVICES_JSON_PATH
-      ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON_PATH }
+    ...(existingConfigFile(process.env.GOOGLE_SERVICES_JSON_PATH)
+      ? { googleServicesFile: existingConfigFile(process.env.GOOGLE_SERVICES_JSON_PATH) }
       : {}),
     config: {
       googleMaps: {
@@ -41,8 +46,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     bundleIdentifier: "com.rishiides.driver",
     supportsTablet: false,
-    ...(process.env.GOOGLE_SERVICES_PLIST_PATH
-      ? { googleServicesFile: process.env.GOOGLE_SERVICES_PLIST_PATH }
+    ...(existingConfigFile(process.env.GOOGLE_SERVICES_PLIST_PATH)
+      ? { googleServicesFile: existingConfigFile(process.env.GOOGLE_SERVICES_PLIST_PATH) }
       : {}),
   },
   experiments: { typedRoutes: true },

@@ -39,6 +39,7 @@ def mock_whatsapp(monkeypatch):
         sent.update(phone=phone, code=code)
 
     monkeypatch.setattr("app.routers.auth.send_signup_otp", capture)
+    monkeypatch.setattr("app.routers.temporary_registration.send_signup_otp", capture)
     return sent
 
 

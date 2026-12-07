@@ -34,7 +34,7 @@ Start the driver app in another terminal:
 cd mobile
 npm install
 cp .env.example .env
-# Set EXPO_PUBLIC_API_URL for your device/platform, then:
+# Set EXPO_PUBLIC_API_URL to the FastAPI /api URL for your device/platform, then:
 npm start
 ```
 
@@ -105,6 +105,8 @@ All application routes use the `/api` prefix. Access tokens are sent as `Authori
 | --- | --- | --- |
 | POST | `/api/auth/driver/signup/otp` | Public, rate-limited; sends WhatsApp OTP |
 | POST | `/api/auth/driver/signup` | Public, rate-limited |
+| POST | `/api/registration/otp` | Public, rate-limited; temporary WhatsApp OTP, in-memory only |
+| POST | `/api/registration/submit` | Public, rate-limited; verifies OTP and discards the temporary registration payload |
 | POST | `/api/auth/driver/login` | Public, rate-limited |
 | POST | `/api/auth/passenger/signup/otp` | Public, rate-limited; sends WhatsApp OTP |
 | POST | `/api/auth/passenger/signup` | Public, rate-limited |

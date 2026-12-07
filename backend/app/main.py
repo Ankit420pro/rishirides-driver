@@ -9,7 +9,7 @@ from slowapi.errors import RateLimitExceeded
 
 from app.core.config import get_settings
 from app.database.mongodb import connect_database, create_indexes
-from app.routers import admin, auth, drivers, passengers, rides
+from app.routers import admin, auth, drivers, passengers, rides, temporary_registration
 from app.routers.auth import limiter
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,7 @@ def create_app(database=None, client_factory=connect_database) -> FastAPI:
         allow_headers=["Authorization", "Content-Type"],
     )
     application.include_router(auth.router)
+    application.include_router(temporary_registration.router)
     application.include_router(drivers.router)
     application.include_router(rides.router)
     application.include_router(passengers.router)

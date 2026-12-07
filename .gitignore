@@ -9,4 +9,4 @@ functions/lib/
 .firebase/
 firebase-debug.log
 dist/
-*.tsbuildinfo
+*.tsbuildinfo   
