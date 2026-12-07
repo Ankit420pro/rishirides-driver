@@ -37,6 +37,10 @@ export type Ride = {
   pickup: string;
   destination: string;
   fare?: number;
+  estimatedMinutes?: number;
+  distanceKm?: number;
+  paymentType?: string;
+  passengerRating?: number;
   passengerName?: string;
   status: string;
   driverUid?: string;

@@ -10,3 +10,5 @@ functions/lib/
 firebase-debug.log
 dist/
 *.tsbuildinfo   
+json-server.log
+

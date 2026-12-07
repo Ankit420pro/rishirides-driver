@@ -32,9 +32,11 @@
     "expo-secure-store": "~58.0.2",
     "expo-status-bar": "~58.0.4",
     "firebase": "^13.2.0",
+    "leaflet": "^1.9.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-hook-form": "^7.91.0",
+    "react-leaflet": "^5.0.0",
     "react-native": "0.88.1",
     "react-native-maps": "1.29.11",
     "react-native-safe-area-context": "~5.11.1",
@@ -43,6 +45,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^22.20.7",
     "@types/react": "~19.3.0",
     "typescript": "~6.0.3"
