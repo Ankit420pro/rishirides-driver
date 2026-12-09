@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Location from "expo-location";
-import * as Notifications from "expo-notifications";
 import { Redirect, useRouter } from "expo-router";
-import { ActivityIndicator, Alert, Linking, Platform, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { db } from "../src/firebase";
 import { useSession, type Driver, type Ride } from "../src/session";
 import { DriverMap } from "../src/components/DriverMap";
 import { styles } from "../src/styles";
@@ -43,14 +40,14 @@ const previewRides: Ride[] = [
 ];
 
 export default function DashboardScreen({ preview = false }: { preview?: boolean }) {
-  const { driver: sessionDriver, loading: sessionLoading, logout, register: actions, refreshDriver, linkGoogle, googleLinked } = useSession();
+  const { driver: sessionDriver, loading: sessionLoading, logout, register: actions, refreshDriver } = useSession();
   const driver = sessionDriver ?? (preview ? previewDriver : null);
   const router = useRouter();
   const [rides, setRides] = useState<Ride[]>([]);
   const [activeRides, setActiveRides] = useState<Ride[]>([]);
   const [location, setLocation] = useState<Location.LocationObjectCoords | null>(null);
   const [busyRide, setBusyRide] = useState("");
-  const [googleBusy, setGoogleBusy] = useState(false);
+  const [completedRides, setCompletedRides] = useState(0);
   const [problem, setProblem] = useState("");
   const [activeTab, setActiveTab] = useState<DashboardTab>("home");
   const [previewOnline, setPreviewOnline] = useState(true);
@@ -73,39 +70,72 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       setRides(previewRides);
       return;
     }
-    if (!db || !driver?.uid || !approved || !online) {
+    if (!driver?.uid || !approved || !online) {
       setRides([]);
       return;
     }
-    const unsubscribe = onSnapshot(
-      query(collection(db, "rides"), where("status", "==", "requested")),
-      (snapshot) => {
-        setRides(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as Ride)));
-      },
-      (error) => {
-        setProblem(error.message);
-      },
-    );
-    return unsubscribe;
-  }, [approved, driver?.uid, online, preview]);
+    let active = true;
+    const refresh = async () => {
+      try {
+        const available = await actions.fetchAvailableRides();
+        if (active) setRides(available);
+      } catch (error) {
+        if (active) setProblem(error instanceof Error ? error.message : "Ride requests could not be loaded.");
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [actions.fetchAvailableRides, approved, driver?.uid, online, preview]);
 
   useEffect(() => {
     if (preview) {
       setActiveRides([]);
       return;
     }
-    if (!db || !driver?.uid) return;
-    const unsubscribe = onSnapshot(
-      query(
-        collection(db, "rides"),
-        where("driverUid", "==", driver.uid),
-        where("status", "in", ["accepted", "driver_arriving", "in_progress"]),
-      ),
-      (snapshot) => setActiveRides(snapshot.docs.map((item) => ({ id: item.id, ...item.data() } as Ride))),
-      (error) => setProblem(error.message),
-    );
-    return unsubscribe;
-  }, [driver?.uid, preview]);
+    if (!driver?.uid) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const current = await actions.fetchActiveRides();
+        if (active) setActiveRides(current);
+      } catch (error) {
+        if (active) setProblem(error instanceof Error ? error.message : "Active rides could not be loaded.");
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 5000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [actions.fetchActiveRides, driver?.uid, preview]);
+
+  useEffect(() => {
+    if (preview) {
+      setCompletedRides(previewDriver.completedRides);
+      return;
+    }
+    if (!driver?.uid) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const stats = await actions.fetchStats();
+        if (active) setCompletedRides(stats.completed_rides);
+      } catch (error) {
+        if (active) setProblem(error instanceof Error ? error.message : "Driver stats could not be loaded.");
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [actions.fetchStats, driver?.uid, preview]);
 
   useEffect(() => {
     if (!offeredRide) return;
@@ -135,12 +165,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       }
       subscription = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.Balanced, timeInterval: 15000, distanceInterval: 30 },
-        (position) => {
-          setLocation(position.coords);
-          void actions.updateLocation(position.coords.latitude, position.coords.longitude).catch((error: unknown) => {
-            setProblem(error instanceof Error ? error.message : "Location could not be updated.");
-          });
-        },
+        (position) => setLocation(position.coords),
       );
       if (cancelled) subscription.remove();
     })().catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Location tracking could not start."));
@@ -149,24 +174,6 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       subscription?.remove();
     };
   }, [online, activeRide?.id, preview]);
-
-  useEffect(() => {
-    if (preview) return;
-    void (async () => {
-      if (Platform.OS === "android") {
-        await Notifications.setNotificationChannelAsync("driver-rides", {
-          name: "Ride requests",
-          importance: Notifications.AndroidImportance.HIGH,
-          vibrationPattern: [0, 250, 250, 250],
-          lightColor: yellow,
-        });
-      }
-      const permission = await Notifications.requestPermissionsAsync();
-      if (!permission.granted) return;
-      const token = await Notifications.getDevicePushTokenAsync();
-      await actions.registerPushToken(token.data);
-    })().catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Notifications could not be enabled."));
-  }, [driver?.uid, preview]);
 
   async function toggleAvailability(value: boolean) {
     if (preview) {
@@ -224,17 +231,6 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       await logout();
     } catch (error) {
       Alert.alert("Unable to sign out", error instanceof Error ? error.message : "Please try again.");
-    }
-  }
-
-  async function connectGoogle() {
-    setGoogleBusy(true);
-    try {
-      if (await linkGoogle()) Alert.alert("Google sign-in connected", "You can now use Google to sign in to Rishiides Driver.");
-    } catch (error) {
-      Alert.alert("Google sign-in not connected", error instanceof Error ? error.message : "Please try again.");
-    } finally {
-      setGoogleBusy(false);
     }
   }
 
@@ -296,7 +292,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
           <View style={dashboardStyles.earningsCard}>
             <View style={dashboardStyles.earningsCopy}>
               <Text style={dashboardStyles.earningsLabel}>Today’s earnings</Text>
-              <Text style={dashboardStyles.ridesPill}>{todayRides === undefined ? `${driver.completedRides} completed` : `${todayRides} rides`}</Text>
+              <Text style={dashboardStyles.ridesPill}>{todayRides === undefined ? `${completedRides} completed` : `${todayRides} rides`}</Text>
             </View>
             <Text style={dashboardStyles.earningsValue}>{earnings === undefined ? "₹ —" : `₹${earnings.toFixed(2)}`}</Text>
           </View>
@@ -420,11 +416,10 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                 <Text style={dashboardStyles.panelTitle}>{driver.fullName}</Text>
                 <View style={dashboardStyles.profileRows}>
                   <Text style={dashboardStyles.profileLine}>{driver.phone}</Text>
-                  <Text style={dashboardStyles.profileLine}>{driver.email}</Text>
-                  <Text style={dashboardStyles.profileLine}>{driver.vehicleModel} · {driver.vehicleNumber}</Text>
+                  <Text style={dashboardStyles.profileLine}>{driver.email || "No email on file"}</Text>
+                  <Text style={dashboardStyles.profileLine}>{driver.vehicleModel || driver.vehicleType} · {driver.vehicleNumber}</Text>
                   <Text style={dashboardStyles.profileLine}>Profile {driver.profileStatus}</Text>
                 </View>
-                {!preview && !googleLinked ? <Pressable style={dashboardStyles.profileLink} disabled={googleBusy} onPress={() => void connectGoogle()}><MaterialCommunityIcons name="google" size={18} color={navy} /><Text style={dashboardStyles.profileLinkText}>{googleBusy ? "Connecting…" : "Link Google sign-in"}</Text></Pressable> : null}
                 <Pressable style={dashboardStyles.profileLink} onPress={() => void leave()}><MaterialCommunityIcons name="logout" size={18} color="#B74747" /><Text style={dashboardStyles.profileLogout}>Sign out</Text></Pressable>
               </>}
             </View>

@@ -1,19 +1,40 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { CircleMarker, MapContainer, TileLayer, ZoomControl, useMap } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
 import type { LocationObjectCoords } from "expo-location";
 import type { CSSProperties } from "react";
 import type { Region } from "react-native-maps";
+
+const leafletStylesheetUrl = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
 
 export function DriverMap({ location, initialRegion, preview = false }: {
   location: LocationObjectCoords | null;
   initialRegion: Region;
   preview?: boolean;
 }) {
+  const [stylesheetStatus, setStylesheetStatus] = useState<"loading" | "loaded" | "error">("loading");
   const center: [number, number] = location
     ? [location.latitude, location.longitude]
     : [initialRegion.latitude, initialRegion.longitude];
   const showMarker = Boolean(location) || preview;
+
+  useEffect(() => {
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = leafletStylesheetUrl;
+    stylesheet.onload = () => setStylesheetStatus("loaded");
+    stylesheet.onerror = () => setStylesheetStatus("error");
+    document.head.append(stylesheet);
+
+    return () => stylesheet.remove();
+  }, []);
+
+  if (stylesheetStatus === "error") {
+    return <div role="alert" style={mapContainerStyle}>Unable to load map styles. Check your internet connection.</div>;
+  }
+
+  if (stylesheetStatus === "loading") {
+    return <div aria-label="Loading map" style={mapContainerStyle} />;
+  }
 
   return (
     <MapContainer center={center} zoom={16} zoomControl={false} attributionControl={false} scrollWheelZoom style={mapContainerStyle}>

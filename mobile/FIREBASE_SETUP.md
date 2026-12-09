@@ -1,4 +1,6 @@
-# Rishiides Driver Firebase setup
+# Legacy Firebase setup
+
+> This guide applies to the legacy Flutter app in `rishiides_driver/` and Firebase Cloud Functions. The Expo app in `mobile/app/` now authenticates drivers and reads/writes rides through FastAPI and MongoDB; see `mobile/README.md` and `backend/README.md` for its setup.
 
 The mobile app targets Expo SDK 58 and the `asia-south1` Firebase Functions region.
 
@@ -34,7 +36,7 @@ firebase functions:secrets:set DRIVER_EMAIL_FROM
 
 Use a long, randomly generated `DRIVER_OTP_HMAC_SECRET` and set `DRIVER_EMAIL_FROM` to a sender verified with Resend. Deploy Functions again after changing a secret.
 
-## Data and privacy
+## Legacy Firebase data and privacy
 
 Cloud Functions own driver profile writes, availability changes, ride assignment/status changes, driver location, and push tokens. The app can read only its own public driver profile, requested rides while approved and online, and rides assigned to that driver. Identity numbers and verification image paths are stored in the server-only `drivers/{uid}/private/verification` document. Storage rules limit image uploads to the authenticated driver's own verification directory and cap images at 10 MiB.
 
@@ -42,10 +44,10 @@ Ride documents in `rides/{rideId}` must contain only information safe to show to
 
 ## Android build and notifications
 
-Google sign-in and `expo-notifications` need a native development/production build; neither is available in Expo Go. The Google sign-in config plugin adds its native Android/iOS dependencies during prebuild. After setting the OAuth client ID and Firebase native config, rebuild the app (for example with `npx expo run:android` or EAS Build); do not manually add Firebase or Play Services dependencies to generated Gradle files.
+Google sign-in and `expo-notifications` in the legacy Firebase client need a native development/production build; neither is available in Expo Go. The Google sign-in config plugin adds its native Android/iOS dependencies during prebuild. After setting the OAuth client ID and Firebase native config, rebuild that client (for example with `npx expo run:android` or EAS Build); do not manually add Firebase or Play Services dependencies to generated Gradle files.
 
-Google sign-in is a login option for drivers who already have a driver profile and a Google-linked Firebase Auth account. New driver registration currently uses the FastAPI temporary registration endpoints and WhatsApp OTP. This temporary flow verifies a phone number but deliberately does not save registration data, create an account, upload identity documents, or enable login. Existing drivers can sign in with email/password and use **Link Google sign-in** from the dashboard to link their Google account. An account with no driver profile is not allowed into the dashboard.
+The Expo driver app uses phone/password authentication against FastAPI and MongoDB. Google sign-in is available only in the legacy Firebase client. The Expo registration page currently uses the temporary WhatsApp verification endpoints; that flow does not create an account, save registration data, or enable login. Create a driver account through the full FastAPI signup endpoints before signing in to Expo.
 
-Run the FastAPI server from `backend/` and configure its WhatsApp Cloud API credentials to deliver OTPs. The temporary OTP state is held only in the API process memory, expires after five minutes, and is lost on server restart. It works without MongoDB, but the rest of the driver app still requires valid Firebase configuration and Firebase-backed login/session services.
+Run the FastAPI server from `backend/`, configure MongoDB and its WhatsApp Cloud API credentials, and point `EXPO_PUBLIC_API_URL` at that server. Temporary registration OTP state is held only in API process memory, expires after five minutes, and is lost on server restart. The driver map reads device GPS locally; the current FastAPI backend does not persist live driver coordinates.
 
-The app requests foreground location only and sends location while online or on an active ride; configure a separate background-location disclosure and native background task before enabling background tracking.
+The legacy Firebase app requests foreground location only and sends location while online or on an active ride; configure a separate background-location disclosure and native background task before enabling background tracking.
