@@ -19,9 +19,11 @@ class DriverSignup(BaseModel):
     otp: str = Field(min_length=6, max_length=8, pattern=r"^\d+$")
     vehicle_type: VehicleType
     vehicle_number: str = Field(min_length=3, max_length=20)
+    vehicle_model: str | None = Field(default=None, min_length=2, max_length=80)
+    vehicle_colour: str | None = Field(default=None, min_length=2, max_length=40)
     driving_license_number: str = Field(min_length=4, max_length=40)
 
-    @field_validator("full_name", "vehicle_number", "driving_license_number")
+    @field_validator("full_name", "vehicle_number", "vehicle_model", "vehicle_colour", "driving_license_number")
     @classmethod
     def trim_text(cls, value: str) -> str:
         cleaned = value.strip()

@@ -7,11 +7,12 @@ export const registrationSchema = z.object({
   phone: z.string().transform((value) => value.replace(/[\s().-]/g, "")).pipe(
     z.string().regex(/^\+91[6-9]\d{9}$/, "Enter a valid Indian mobile number"),
   ),
-  email: z.string().trim().email("Enter a valid email address"),
+  password: z.string().min(12, "Use at least 12 characters for your password"),
   vehicleType: z.enum(["car", "bike", "auto"]),
   vehicleNumber: z.string().trim().min(5, "Enter your vehicle registration number"),
   vehicleModel: z.string().trim().min(2, "Enter your vehicle model"),
   vehicleColour: z.string().trim().min(2, "Enter your vehicle colour"),
+  drivingLicenseNumber: z.string().trim().min(4, "Enter your driving license number"),
   otp: z.string().regex(/^\d{6}$/, "Enter the six-digit code"),
 });
 export type Registration = z.infer<typeof registrationSchema>;
@@ -19,10 +20,11 @@ export type Registration = z.infer<typeof registrationSchema>;
 export const defaults: Registration = {
   fullName: "",
   phone: "+91",
-  email: "",
+  password: "",
   vehicleType: "car",
   vehicleNumber: "",
   vehicleModel: "",
   vehicleColour: "",
+  drivingLicenseNumber: "",
   otp: "",
 };

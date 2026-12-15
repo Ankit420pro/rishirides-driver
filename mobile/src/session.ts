@@ -7,10 +7,10 @@ import {
   loadDriver,
   loginDriver,
   logoutDriver,
-  requestTemporaryOtp,
+  requestDriverSignupOtp,
   restoreDriverSession,
   setDriverAvailability,
-  submitTemporaryRegistration,
+  submitDriverRegistration,
   updateRideStatus,
 } from "./driverApi";
 
@@ -41,17 +41,6 @@ export type Ride = {
   passengerName?: string;
   status: string;
   driverUid?: string;
-};
-
-type TemporaryRegistration = {
-  full_name: string;
-  phone: string;
-  email: string;
-  otp: string;
-  vehicle_type: Driver["vehicleType"];
-  vehicle_number: string;
-  vehicle_model: string;
-  vehicle_colour: string;
 };
 
 export function useSession() {
@@ -87,8 +76,8 @@ export function useSession() {
   }
 
   const register = {
-    requestOtp: requestTemporaryOtp,
-    submitRegistration: submitTemporaryRegistration,
+    requestOtp: requestDriverSignupOtp,
+    submitRegistration: submitDriverRegistration,
     fetchAvailableRides,
     fetchActiveRides,
     fetchStats: fetchDriverStats,

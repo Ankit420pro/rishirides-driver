@@ -26,7 +26,11 @@ Drivers sign in with the phone number and password registered in the backend. To
 
 ## Registration
 
-The current registration screen uses the temporary WhatsApp verification endpoints. That flow verifies a phone number but intentionally does not create an account or save an application. New driver accounts must be created through the backend's full `/api/auth/driver/signup/otp` and `/api/auth/driver/signup` flow before they can sign in.
+Driver registration uses the persistent WhatsApp verification flow. It requests a code from `POST /api/auth/driver/signup/otp`, then submits the verified phone, password, license, and vehicle details to `POST /api/auth/driver/signup`. The backend stores the driver with `profile_status: pending`; the new account can sign in by phone and password while it waits for admin approval. WhatsApp delivery requires a configured Meta WhatsApp Cloud API access token, phone number ID, and approved authentication template in `backend/.env`. Without those provider settings, the API returns `503 WhatsApp OTP is not configured on the server`; it does not pretend to send a code or create an unverified account.
+
+If the app reports that the server cannot be reached, start the FastAPI server and check `EXPO_PUBLIC_API_URL`. It must point to a reachable backend host; use the computer's LAN IP for a physical device, not `localhost`. The client appends `/api` if it is omitted.
+
+Set `EXPO_PUBLIC_API_URL` in the app's local `.env` to the backend `/api` URL. Android emulator: `http://10.0.2.2:8000/api`; iOS simulator or web: `http://localhost:8000/api`; physical phone: `http://<computer-LAN-IP>:8000/api`. The API client appends `/api` if the configured URL only contains the server origin.
 
 ## Legacy Firebase project
 

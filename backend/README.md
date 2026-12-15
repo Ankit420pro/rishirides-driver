@@ -57,6 +57,8 @@ cd backend
 ../.venv/bin/python -m app.cli create-admin
 ```
 
+Admin login uses email and password, unlike driver login which uses mobile number and password. A new/local database has no admin account until this command is run. If a browser reports that the server cannot be reached, confirm the API is listening at `http://127.0.0.1:8000`, use `VITE_API_URL=http://127.0.0.1:8000/api`, and include the exact admin page origin in `CORS_ORIGINS`. The API allows Vite's `localhost:5173` and `127.0.0.1:5173` origins by default.
+
 Run tests with the same environment activated:
 
 ```sh
@@ -186,7 +188,7 @@ Admin driver listing supports `page`, `page_size` (maximum 100), `search`, `prof
 
 ## Connecting the Mobile App
 
-The Expo client lives in `mobile/` and includes driver signup/login, SecureStore access-token storage, approval state, online status, polling ride requests, ride progression, recent history, completed counts, errors and logout. Set `EXPO_PUBLIC_API_URL` to a reachable `/api` URL: Android emulator `http://10.0.2.2:8000/api`, physical phone `http://<computer-LAN-IP>:8000/api`, and HTTPS in production. This is a separate client because no original Expo routes or authentication context were present to extend.
+The Expo client lives in `mobile/` and includes driver signup/login, SecureStore access-token storage, approval state, online status, polling ride requests, ride progression, recent history, completed counts, errors and logout. Registration requests a WhatsApp code and persists a driver after valid OTP entry. Set `EXPO_PUBLIC_API_URL` to a reachable `/api` URL: Android emulator `http://10.0.2.2:8000/api`, iOS simulator or web `http://localhost:8000/api`, physical phone `http://<computer-LAN-IP>:8000/api`, and HTTPS in production. This is a separate client because no original Expo routes or authentication context were present to extend.
 
 ## Connecting the Admin Dashboard
 

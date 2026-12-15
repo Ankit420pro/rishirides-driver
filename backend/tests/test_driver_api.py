@@ -14,6 +14,8 @@ def signup_payload(phone="+14155550101", otp="123456"):
         "otp": otp,
         "vehicle_type": "auto",
         "vehicle_number": "KA02CD5678",
+        "vehicle_model": "City",
+        "vehicle_colour": "Silver",
         "driving_license_number": "DL9876543210",
     }
 
@@ -34,7 +36,14 @@ def test_signup_hashes_password_and_returns_safe_profile(api, database, mock_wha
     assert "driving_license_number" not in response.json()
     stored = database.drivers.find_one({"phone": "+14155550101"})
     assert stored["password_hash"] != signup_payload()["password"]
+    assert stored["vehicle_model"] == "City"
+    assert stored["vehicle_colour"] == "Silver"
     assert database.signup_otps.count_documents({}) == 0
+    login = api.post("/api/auth/driver/login", json={
+        "phone": "+14155550101",
+        "password": signup_payload()["password"],
+    })
+    assert login.status_code == 200
 
 
 def test_duplicate_driver_phone_returns_conflict(api, make_driver):
@@ -139,6 +148,16 @@ def test_docs_and_health_are_available_when_database_is_offline():
         assert client.get("/health").status_code == 503
         response = client.post("/api/auth/driver/login", json={"phone": "+14155550100", "password": "pass"})
         assert response.status_code == 503
+
+
+def test_admin_web_origin_can_preflight_login(api):
+    response = api.options("/api/auth/admin/login", headers={
+        "Origin": "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+    })
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
 
 
 def test_jwt_protected_profile_and_logout(api, make_driver):

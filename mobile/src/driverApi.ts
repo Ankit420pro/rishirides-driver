@@ -4,9 +4,11 @@ import { Platform } from "react-native";
 import type { Driver, Ride } from "./session";
 
 const tokenKey = "rishi-driver-api-token";
-const apiBaseUrl = (process.env.EXPO_PUBLIC_API_URL
-  || (Platform.OS === "android" ? "http://10.0.2.2:8000/api" : "http://localhost:8000/api"))
-  .replace(/\/$/, "");
+const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
+const configuredApiBase = configuredApiUrl
+  ? configuredApiUrl.replace(/\/+$/, "")
+  : (Platform.OS === "android" ? "http://10.0.2.2:8000" : "http://localhost:8000");
+const apiBaseUrl = configuredApiBase.endsWith("/api") ? configuredApiBase : `${configuredApiBase}/api`;
 
 type ApiOptions = {
   method?: "GET" | "POST" | "PATCH";
@@ -80,11 +82,16 @@ async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<T>
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${apiBaseUrl}/${path}`, {
-    method: options.method ?? "GET",
-    headers,
-    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    });
+  } catch {
+    throw new Error(`Cannot reach the RishiRide API at ${apiBaseUrl}. Start the backend and check the API URL. On a physical phone, use your computer's LAN IP instead of localhost.`);
+  }
   const payload = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401) await storeDriverToken(null);
@@ -189,19 +196,20 @@ export async function logoutDriver(): Promise<void> {
   }
 }
 
-export async function requestTemporaryOtp(phone: string): Promise<{ detail: string }> {
-  return apiRequest("registration/otp", { method: "POST", body: { phone }, authenticated: false });
+export async function requestDriverSignupOtp(phone: string): Promise<{ detail: string }> {
+  return apiRequest("auth/driver/signup/otp", { method: "POST", body: { phone }, authenticated: false });
 }
 
-export async function submitTemporaryRegistration(details: {
+export async function submitDriverRegistration(details: {
   full_name: string;
   phone: string;
-  email: string;
+  password: string;
   otp: string;
   vehicle_type: Driver["vehicleType"];
   vehicle_number: string;
   vehicle_model: string;
   vehicle_colour: string;
-}): Promise<{ detail: string }> {
-  return apiRequest("registration/submit", { method: "POST", body: details, authenticated: false });
+  driving_license_number: string;
+}): Promise<{ id: string; full_name: string; phone: string; profile_status: "pending" | "approved" | "rejected" }> {
+  return apiRequest("auth/driver/signup", { method: "POST", body: details, authenticated: false });
 }

@@ -104,6 +104,8 @@ def driver_signup(request: Request, payload: DriverSignup, database=Depends(get_
         "password_hash": hash_password(payload.password),
         "vehicle_type": payload.vehicle_type.value,
         "vehicle_number": payload.vehicle_number,
+        "vehicle_model": payload.vehicle_model,
+        "vehicle_colour": payload.vehicle_colour,
         "driving_license_number": payload.driving_license_number,
         "profile_image_url": None,
         "profile_status": ProfileStatus.PENDING.value,
