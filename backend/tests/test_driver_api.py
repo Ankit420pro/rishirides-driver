@@ -1,9 +1,12 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
+from app.core.security import create_access_token
 from app.main import create_app
+from app.services.dispatch_service import available_ride_query, nearby_driver_ids
 
 
 def signup_payload(phone="+14155550101", otp="123456"):
@@ -68,7 +71,7 @@ def test_signup_requires_valid_single_use_otp(api, database, mock_whatsapp):
     assert replay.status_code == 400
 
 
-def test_passenger_can_request_ride_and_driver_gets_contact_after_acceptance(api, database, make_driver, mock_whatsapp):
+def test_passenger_can_request_ride_and_driver_gets_contact_after_acceptance(api, database, make_driver, mock_whatsapp, monkeypatch):
     otp_request = api.post("/api/auth/passenger/signup/otp", json={"phone": "+14155550111"})
     assert otp_request.status_code == 202
     signup = api.post("/api/auth/passenger/signup", json={
@@ -114,6 +117,19 @@ def test_passenger_can_request_ride_and_driver_gets_contact_after_acceptance(api
     driver_headers = {"Authorization": f"Bearer {driver_token(api)}"}
     assert api.patch("/api/drivers/me/availability", json={"availability_status": "online"},
                      headers=driver_headers).status_code == 200
+    assert api.patch("/api/drivers/me/location", json={"latitude": 12.97, "longitude": 77.59},
+                     headers=driver_headers).status_code == 204
+    original_find = database.rides.find
+
+    def find_nearby(query, *args, **kwargs):
+        proximity = query.get("pickup_geo", {}).get("$nearSphere")
+        if proximity:
+            assert proximity["$maxDistance"] == 3_000
+            assert proximity["$geometry"]["coordinates"] == [77.59, 12.97]
+            query = {key: value for key, value in query.items() if key != "pickup_geo"}
+        return original_find(query, *args, **kwargs)
+
+    monkeypatch.setattr(database.rides, "find", find_nearby)
     ride_id = requested.json()["id"]
     available = api.get("/api/rides/available", headers=driver_headers).json()
     assert available[0]["passenger_count"] == 3
@@ -135,6 +151,101 @@ def test_passenger_endpoints_require_passenger_role(api, make_driver):
     assert api.post("/api/passengers/me/rides", headers=headers, json={
         "pickup_location": "Station", "destination": "Airport",
     }).status_code == 403
+
+
+def test_passenger_ride_requires_pickup_coordinates_for_dispatch(api, database):
+    passenger_id = database.passengers.insert_one({
+        "full_name": "Asha Rao",
+        "phone": "+14155550111",
+    }).inserted_id
+    token, _ = create_access_token(str(passenger_id), "passenger")
+
+    response = api.post("/api/passengers/me/rides", headers={"Authorization": f"Bearer {token}"}, json={
+        "pickup_location": "Central Station",
+        "destination": "Airport",
+    })
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Pickup coordinates are required for nearby driver matching"
+    assert database.rides.count_documents({}) == 0
+
+
+def test_driver_location_is_only_available_while_working(api, database, make_driver):
+    driver_id = make_driver()
+    headers = {"Authorization": f"Bearer {driver_token(api)}"}
+    coordinates = {"latitude": 30.0869, "longitude": 78.2676}
+
+    assert api.patch("/api/drivers/me/location", json=coordinates, headers=headers).status_code == 409
+    assert api.patch("/api/drivers/me/availability", json={"availability_status": "online"}, headers=headers).status_code == 200
+    assert api.patch("/api/drivers/me/location", json=coordinates, headers=headers).status_code == 204
+    driver = database.drivers.find_one({"_id": driver_id})
+    assert driver["current_location"] == {"type": "Point", "coordinates": [78.2676, 30.0869]}
+    assert driver["location_updated_at"] is not None
+
+    assert api.patch("/api/drivers/me/availability", json={"availability_status": "offline"}, headers=headers).status_code == 200
+    driver = database.drivers.find_one({"_id": driver_id})
+    assert "current_location" not in driver
+    assert "location_updated_at" not in driver
+
+
+def test_geospatial_dispatch_uses_fresh_locations_and_three_km_radius():
+    now = datetime.now(timezone.utc)
+    point = {"type": "Point", "coordinates": [78.2676, 30.0869]}
+    driver = {
+        "current_location": point,
+        "location_updated_at": now,
+    }
+
+    ride_query = available_ride_query(driver)
+    assert ride_query is not None
+    assert ride_query["pickup_geo"]["$nearSphere"]["$geometry"] == point
+    assert ride_query["pickup_geo"]["$nearSphere"]["$maxDistance"] == 3_000
+    assert available_ride_query({
+        **driver,
+        "location_updated_at": now - timedelta(seconds=61),
+    }) is None
+
+    class DriverCollection:
+        query = None
+
+        def count_documents(self, _query):
+            return 1
+
+        def find(self, query, _projection):
+            self.query = query
+            return [{"_id": ObjectId()}]
+
+    class Database:
+        drivers = DriverCollection()
+
+    assert len(nearby_driver_ids(Database(), point)) == 1
+    assert Database.drivers.query["current_location"]["$nearSphere"]["$maxDistance"] == 3_000
+    assert Database.drivers.query["availability_status"] == "online"
+
+
+def test_websocket_notifies_nearby_driver_when_passenger_requests_ride(api, database, make_driver, monkeypatch):
+    driver_id = make_driver()
+    driver_headers = {"Authorization": f"Bearer {driver_token(api)}"}
+    assert api.patch("/api/drivers/me/availability", json={"availability_status": "online"},
+                     headers=driver_headers).status_code == 200
+    passenger_id = database.passengers.insert_one({
+        "full_name": "Asha Rao",
+        "phone": "+14155550111",
+    }).inserted_id
+    passenger_token, _ = create_access_token(str(passenger_id), "passenger")
+    passenger_headers = {"Authorization": f"Bearer {passenger_token}"}
+    monkeypatch.setattr("app.routers.passengers.nearby_driver_ids", lambda *_: [str(driver_id)])
+
+    with api.websocket_connect("/api/ws/driver-offers") as websocket:
+        websocket.send_json({"type": "authenticate", "token": driver_headers["Authorization"].split()[-1]})
+        assert websocket.receive_json() == {"type": "authenticated"}
+        response = api.post("/api/passengers/me/rides", headers=passenger_headers, json={
+            "pickup_location": "Central Station",
+            "destination": "Airport",
+            "pickup_coordinates": {"latitude": 30.0869, "longitude": 78.2676},
+        })
+        assert response.status_code == 201
+        assert websocket.receive_json() == {"type": "ride_available"}
 
 
 def test_docs_and_health_are_available_when_database_is_offline():
@@ -237,3 +348,37 @@ def test_ride_status_transitions(api, database, make_driver):
         assert response.status_code == 200
     assert database.rides.find_one({"_id": ride_id})["completed_at"] is not None
     assert api.get("/api/drivers/me/stats", headers=headers).json()["completed_rides"] == 1
+
+
+def test_driver_stats_reports_india_day_fare_estimates(api, database, make_driver):
+    driver_id = make_driver()
+    headers = {"Authorization": f"Bearer {driver_token(api)}"}
+    local_today = datetime.now(ZoneInfo("Asia/Kolkata")).replace(
+        hour=0, minute=0, second=0, microsecond=0,
+    )
+    today_start = local_today.astimezone(timezone.utc)
+    tomorrow_start = (local_today + timedelta(days=1)).astimezone(timezone.utc)
+    database.rides.insert_many([
+        {"driver_id": driver_id, "ride_status": "completed", "completed_at": today_start + timedelta(hours=1), "fare_estimate": 101.25},
+        {"driver_id": driver_id, "ride_status": "completed", "completed_at": tomorrow_start - timedelta(microseconds=1), "fare_estimate": 50.50},
+        {"driver_id": driver_id, "ride_status": "completed", "completed_at": today_start - timedelta(microseconds=1), "fare_estimate": 90},
+        {"driver_id": driver_id, "ride_status": "completed", "completed_at": today_start + timedelta(hours=2)},
+        {"driver_id": driver_id, "ride_status": "cancelled", "completed_at": today_start + timedelta(hours=2), "fare_estimate": 200},
+    ])
+    other_driver_id = make_driver(email="second@example.com", phone="+14155550102")
+    database.rides.insert_one({
+        "driver_id": other_driver_id,
+        "ride_status": "completed",
+        "completed_at": today_start + timedelta(hours=1),
+        "fare_estimate": 500,
+    })
+
+    stats = api.get("/api/drivers/me/stats", headers=headers)
+
+    assert stats.status_code == 200
+    assert stats.json() == {
+        "completed_rides": 4,
+        "cancelled_rides": 1,
+        "today_completed_rides": 3,
+        "today_fare_estimate": 151.75,
+    }

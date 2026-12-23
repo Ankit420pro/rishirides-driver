@@ -13,10 +13,16 @@ def create_indexes(database) -> None:
     drivers.create_index([("phone", ASCENDING)], unique=True, name="driver_phone_unique")
     drivers.create_index([("profile_status", ASCENDING), ("availability_status", ASCENDING)])
     drivers.create_index([("vehicle_type", ASCENDING), ("created_at", DESCENDING)])
+    drivers.create_index([("current_location", "2dsphere")], name="driver_location_2dsphere")
 
     rides = database["rides"]
     rides.create_index([("ride_status", ASCENDING), ("requested_at", ASCENDING)])
     rides.create_index([("driver_id", ASCENDING), ("ride_status", ASCENDING)])
+    rides.create_index(
+        [("driver_id", ASCENDING), ("ride_status", ASCENDING), ("completed_at", ASCENDING)],
+        name="driver_completed_at",
+    )
+    rides.create_index([("pickup_geo", "2dsphere")], name="ride_pickup_2dsphere")
     rides.create_index([("passenger_id", ASCENDING), ("requested_at", DESCENDING)])
 
     database["admins"].create_index([("email", ASCENDING)], unique=True, name="admin_email_unique")

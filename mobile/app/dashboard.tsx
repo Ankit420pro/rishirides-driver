@@ -1,16 +1,134 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Location from "expo-location";
 import { Redirect, useRouter } from "expo-router";
-import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useSession, type Driver, type Ride } from "../src/session";
 import { DriverMap } from "../src/components/DriverMap";
+import { UTTARAKHAND_BBOX, UTTARAKHAND_BOUNDS } from "../src/constants/uttarakhand";
 import { styles } from "../src/styles";
 import { navy, yellow, white, muted } from "../src/constants/theme";
 
-type DashboardTab = "home" | "earnings" | "alerts" | "profile";
-type MapPlace = "Live" | "Rishikesh" | "Dehradun" | "Haridwar";
+type DashboardTab = "home" | "earnings" | "trips" | "alerts" | "profile";
+type MapPlace = "Live" | "Rishikesh" | "Dehradun" | "Haridwar" | "Search";
+type LocationSharingState = "inactive" | "waiting" | "sharing" | "error";
+type PlaceSearchCategory = {
+  id: string;
+  label: string;
+  query: string;
+  aliases: string[];
+  include?: string;
+  historicalOnly?: boolean;
+};
+type PlaceSearchResult = {
+  id: string;
+  displayName: string;
+  latitude: number;
+  longitude: number;
+  category: string;
+  osmKey: string;
+  osmValue: string;
+};
+
+const PLACE_SEARCH_CATEGORIES: PlaceSearchCategory[] = [
+  { id: "places", label: "Places", query: "place", aliases: ["place", "places", "location", "locations"] },
+  { id: "schools", label: "Schools", query: "school", aliases: ["school", "schools", "schooll", "scool", "schol"], include: "osm.amenity.school" },
+  { id: "hospitals", label: "Hospitals", query: "hospital", aliases: ["hospital", "hospitals", "hosptial", "hospitol", "hospial"], include: "osm.amenity.hospital" },
+  { id: "restaurants", label: "Restaurants", query: "restaurant", aliases: ["restaurant", "restaurants", "resturant", "restraunt"], include: "osm.amenity.restaurant" },
+  { id: "cafes", label: "Cafes", query: "cafe", aliases: ["cafe", "cafes", "coffee", "cofee", "coffeeshop"], include: "osm.amenity.cafe" },
+  { id: "historic", label: "Historical", query: "fort", aliases: ["historic", "historical", "historical place", "historical places", "historic place", "heritage", "fort", "monument", "historial"], include: "osm.historic,osm.tourism.museum", historicalOnly: true },
+  { id: "police", label: "Police", query: "police", aliases: ["police", "police station", "police stations", "polise", "polce"], include: "osm.amenity.police" },
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readString(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizeSearchText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim().replace(/\s+/g, " ");
+}
+
+function categoryForQuery(query: string): PlaceSearchCategory | undefined {
+  const normalized = normalizeSearchText(query);
+  const exactCategory = PLACE_SEARCH_CATEGORIES.find((category) => category.aliases.includes(normalized));
+  if (exactCategory || normalized.includes(" ")) return exactCategory;
+  const candidates = PLACE_SEARCH_CATEGORIES.filter((category) => category.include)
+    .map((category) => ({
+      category,
+      distance: editDistance(normalized, category.query),
+    }))
+    .filter(({ category, distance }) => distance > 0 && distance <= Math.max(1, Math.floor(category.query.length / 5)))
+    .sort((first, second) => first.distance - second.distance);
+  return candidates[0]?.category;
+}
+
+function editDistance(first: string, second: string): number {
+  const previous = Array.from({ length: second.length + 1 }, (_value, index) => index);
+  for (let firstIndex = 1; firstIndex <= first.length; firstIndex += 1) {
+    let diagonal = previous[0];
+    previous[0] = firstIndex;
+    for (let secondIndex = 1; secondIndex <= second.length; secondIndex += 1) {
+      const previousAbove = previous[secondIndex];
+      previous[secondIndex] = Math.min(
+        previous[secondIndex] + 1,
+        previous[secondIndex - 1] + 1,
+        diagonal + (first[firstIndex - 1] === second[secondIndex - 1] ? 0 : 1),
+      );
+      diagonal = previousAbove;
+    }
+  }
+  return previous[second.length];
+}
+
+function parsePlaceSearchResult(value: unknown): PlaceSearchResult | null {
+  if (!isRecord(value) || !isRecord(value.properties) || !isRecord(value.geometry)
+    || !Array.isArray(value.geometry.coordinates)) {
+    return null;
+  }
+  const [longitude, latitude] = value.geometry.coordinates;
+  if (typeof longitude !== "number" || typeof latitude !== "number"
+    || latitude < UTTARAKHAND_BOUNDS.south || latitude > UTTARAKHAND_BOUNDS.north
+    || longitude < UTTARAKHAND_BOUNDS.west || longitude > UTTARAKHAND_BOUNDS.east
+    || readString(value.properties, "state").toLowerCase() !== "uttarakhand"
+    || readString(value.properties, "countrycode").toUpperCase() !== "IN") {
+    return null;
+  }
+  const properties = value.properties;
+  const osmKey = readString(properties, "osm_key");
+  const osmValue = readString(properties, "osm_value");
+  const placeName = readString(properties, "name")
+    || osmValue.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase())
+    || "Place";
+  const area = readString(properties, "city")
+    || readString(properties, "locality")
+    || readString(properties, "county")
+    || readString(properties, "district");
+  const displayName = [placeName, readString(properties, "street"), area, "Uttarakhand"]
+    .filter((part, index, parts) => part !== "" && parts.indexOf(part) === index)
+    .join(", ");
+  const osmId = properties.osm_id;
+  const osmType = readString(properties, "osm_type");
+  return {
+    id: osmId === undefined ? `${latitude},${longitude}` : `${osmType}-${String(osmId)}`,
+    displayName,
+    latitude,
+    longitude,
+    category: osmValue.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) || "Place",
+    osmKey,
+    osmValue,
+  };
+}
+
+function isHistoricalResult(place: PlaceSearchResult): boolean {
+  return place.osmKey === "historic"
+    || (place.osmKey === "tourism" && place.osmValue === "museum");
+}
 
 const MAP_REGIONS = {
   Rishikesh: { latitude: 30.0869, longitude: 78.2676, latitudeDelta: 0.012, longitudeDelta: 0.012 },
@@ -39,6 +157,18 @@ const previewRides: Ride[] = [
   { id: "sample-ride-haridwar", pickup: "Har Ki Pauri, Haridwar", destination: "Haridwar Railway Station", fare: 160, status: "requested", estimatedMinutes: 10, distanceKm: 3.1, paymentType: "Cash", passengerRating: 4.7 },
 ];
 
+const previewHistory: Ride[] = [
+  { id: "history-1", pickup: "Lakshman Jhula, Rishikesh", destination: "Triveni Ghat, Rishikesh", fare: 210, status: "completed", requestedAt: new Date().toISOString() },
+  { id: "history-2", pickup: "Rishikesh Bus Stand", destination: "Tapovan, Rishikesh", fare: 145, status: "completed", requestedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+  { id: "history-3", pickup: "Har Ki Pauri, Haridwar", destination: "Railway Station, Haridwar", fare: 160, status: "cancelled", requestedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString() },
+];
+
+function formatRideDate(value?: string): string {
+  if (!value) return "Date unavailable";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleDateString();
+}
+
 export default function DashboardScreen({ preview = false }: { preview?: boolean }) {
   const { driver: sessionDriver, loading: sessionLoading, logout, register: actions, refreshDriver } = useSession();
   const driver = sessionDriver ?? (preview ? previewDriver : null);
@@ -46,8 +176,17 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [rides, setRides] = useState<Ride[]>([]);
   const [activeRides, setActiveRides] = useState<Ride[]>([]);
   const [location, setLocation] = useState<Location.LocationObjectCoords | null>(null);
+  const [locationSharingState, setLocationSharingState] = useState<LocationSharingState>("inactive");
+  const [liveOffersConnected, setLiveOffersConnected] = useState(false);
   const [busyRide, setBusyRide] = useState("");
   const [completedRides, setCompletedRides] = useState(0);
+  const [cancelledRides, setCancelledRides] = useState(0);
+  const [todayFareEstimate, setTodayFareEstimate] = useState<number>();
+  const [todayCompletedRides, setTodayCompletedRides] = useState<number>();
+  const [statsLoaded, setStatsLoaded] = useState(false);
+  const [rideHistory, setRideHistory] = useState<Ride[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyProblem, setHistoryProblem] = useState("");
   const [problem, setProblem] = useState("");
   const [activeTab, setActiveTab] = useState<DashboardTab>("home");
   const [previewOnline, setPreviewOnline] = useState(true);
@@ -56,13 +195,19 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [secondsLeft, setSecondsLeft] = useState(10);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
+  const [selectedPlaceCategory, setSelectedPlaceCategory] = useState<PlaceSearchCategory | null>(null);
+  const [placeResults, setPlaceResults] = useState<PlaceSearchResult[]>([]);
+  const [placeSearchError, setPlaceSearchError] = useState("");
+  const [placeSearchCorrection, setPlaceSearchCorrection] = useState("");
+  const [placeSearchLoading, setPlaceSearchLoading] = useState(false);
+  const [searchedPlace, setSearchedPlace] = useState<PlaceSearchResult | null>(null);
+  const lastPlaceSearchAt = useRef(0);
   const [mapPlace, setMapPlace] = useState<MapPlace>(preview ? "Rishikesh" : "Live");
   const approved = driver?.profileStatus === "approved";
   const online = preview ? previewOnline : driver?.availabilityStatus === "online";
   const liveActiveRide = useMemo(() => activeRides.find((ride) => ["accepted", "driver_arriving", "in_progress"].includes(ride.status)), [activeRides]);
   const activeRide = preview ? previewActiveRide : liveActiveRide;
-  const matchingRides = rides.filter((ride) => !passedRideIds.includes(ride.id)
-    && (!searchText || `${ride.pickup} ${ride.destination}`.toLowerCase().includes(searchText.toLowerCase())));
+  const matchingRides = rides.filter((ride) => !passedRideIds.includes(ride.id));
   const offeredRide = activeRide || !online || !approved || activeTab !== "home" ? null : matchingRides[0] ?? null;
 
   useEffect(() => {
@@ -92,6 +237,37 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   }, [actions.fetchAvailableRides, approved, driver?.uid, online, preview]);
 
   useEffect(() => {
+    if (preview || !driver?.uid || !approved || !online) {
+      setLiveOffersConnected(false);
+      return;
+    }
+    let active = true;
+    let disconnect = () => {};
+    void actions.connectDriverOffers(
+      () => {
+        void actions.fetchAvailableRides()
+          .then((available) => { if (active) setRides(available); })
+          .catch((error: unknown) => {
+            if (active) setProblem(error instanceof Error ? error.message : "Ride requests could not be refreshed.");
+          });
+      },
+      (connected) => { if (active) setLiveOffersConnected(connected); },
+    ).then((close) => {
+      if (active) disconnect = close;
+      else close();
+    }).catch((error: unknown) => {
+      if (active) {
+        setLiveOffersConnected(false);
+        setProblem(error instanceof Error ? error.message : "Live offers could not connect; polling continues.");
+      }
+    });
+    return () => {
+      active = false;
+      disconnect();
+    };
+  }, [actions.connectDriverOffers, actions.fetchAvailableRides, approved, driver?.uid, online, preview]);
+
+  useEffect(() => {
     if (preview) {
       setActiveRides([]);
       return;
@@ -117,6 +293,12 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   useEffect(() => {
     if (preview) {
       setCompletedRides(previewDriver.completedRides);
+      setCancelledRides(2);
+      setTodayFareEstimate(previewHistory.reduce((total, ride) => (
+        ride.status === "completed" ? total + (ride.fare ?? 0) : total
+      ), 0));
+      setTodayCompletedRides(2);
+      setStatsLoaded(true);
       return;
     }
     if (!driver?.uid) return;
@@ -124,9 +306,18 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
     const refresh = async () => {
       try {
         const stats = await actions.fetchStats();
-        if (active) setCompletedRides(stats.completed_rides);
+        if (active) {
+          setCompletedRides(stats.completed_rides);
+          setCancelledRides(stats.cancelled_rides);
+          setTodayFareEstimate(stats.today_fare_estimate);
+          setTodayCompletedRides(stats.today_completed_rides);
+          setStatsLoaded(true);
+        }
       } catch (error) {
-        if (active) setProblem(error instanceof Error ? error.message : "Driver stats could not be loaded.");
+        if (active) {
+          setProblem(error instanceof Error ? error.message : "Driver stats could not be loaded.");
+          setStatsLoaded(true);
+        }
       }
     };
     void refresh();
@@ -136,6 +327,26 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       clearInterval(timer);
     };
   }, [actions.fetchStats, driver?.uid, preview]);
+
+  useEffect(() => {
+    if (activeTab !== "trips") return;
+    if (preview) {
+      setRideHistory(previewHistory);
+      setHistoryProblem("");
+      return;
+    }
+    if (!driver?.uid) return;
+    let active = true;
+    setHistoryLoading(true);
+    setHistoryProblem("");
+    void actions.fetchRideHistory()
+      .then((history) => { if (active) setRideHistory(history); })
+      .catch((error: unknown) => {
+        if (active) setHistoryProblem(error instanceof Error ? error.message : "Trip history could not be loaded.");
+      })
+      .finally(() => { if (active) setHistoryLoading(false); });
+    return () => { active = false; };
+  }, [actions.fetchRideHistory, activeTab, driver?.uid, preview]);
 
   useEffect(() => {
     if (!offeredRide) return;
@@ -153,27 +364,50 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   }, [offeredRide?.id]);
 
   useEffect(() => {
-    if (preview) return;
-    if (!online && !activeRide) return;
+    if (preview || (!online && !activeRide)) {
+      setLocationSharingState("inactive");
+      return;
+    }
     let subscription: Location.LocationSubscription | undefined;
     let cancelled = false;
+    setLocationSharingState("waiting");
+    const publishLocation = (coords: Location.LocationObjectCoords) => {
+      setLocation(coords);
+      void actions.updateLocation(coords.latitude, coords.longitude)
+        .then(() => { if (!cancelled) setLocationSharingState("sharing"); })
+        .catch((error: unknown) => {
+          if (!cancelled) {
+            setLocationSharingState("error");
+            setProblem(error instanceof Error ? error.message : "Nearby ride matching could not receive your location.");
+          }
+        });
+    };
     void (async () => {
       const permission = await Location.requestForegroundPermissionsAsync();
       if (!permission.granted) {
-        setProblem("Location permission is needed to share your live position while available for rides.");
+        setLocationSharingState("error");
+        setProblem("Location permission is required for nearby ride matching while online.");
         return;
       }
+      const currentPosition = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      if (cancelled) return;
+      publishLocation(currentPosition.coords);
       subscription = await Location.watchPositionAsync(
         { accuracy: Location.Accuracy.Balanced, timeInterval: 15000, distanceInterval: 30 },
-        (position) => setLocation(position.coords),
+        (position) => publishLocation(position.coords),
       );
       if (cancelled) subscription.remove();
-    })().catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Location tracking could not start."));
+    })().catch((error: unknown) => {
+      if (!cancelled) {
+        setLocationSharingState("error");
+        setProblem(error instanceof Error ? error.message : "Location tracking could not start.");
+      }
+    });
     return () => {
       cancelled = true;
       subscription?.remove();
     };
-  }, [online, activeRide?.id, preview]);
+  }, [actions.updateLocation, online, activeRide?.id, preview]);
 
   async function toggleAvailability(value: boolean) {
     if (preview) {
@@ -235,9 +469,12 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   }
 
   async function openStreetView() {
-    const coordinates = mapPlace === "Live" && location
-      ? location
-      : mapPlace === "Live" ? MAP_REGIONS.Rishikesh : MAP_REGIONS[mapPlace];
+    const cityPlace = mapPlace === "Search" ? "Live" : mapPlace;
+    const coordinates = mapPlace === "Search" && searchedPlace
+      ? searchedPlace
+      : cityPlace === "Live" && location
+        ? location
+        : cityPlace === "Live" ? MAP_REGIONS.Rishikesh : MAP_REGIONS[cityPlace];
     const url = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${coordinates.latitude},${coordinates.longitude}`;
     try {
       await Linking.openURL(url);
@@ -246,25 +483,102 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
     }
   }
 
-  const initialRegion = mapPlace === "Live" && location
-    ? { latitude: location.latitude, longitude: location.longitude, latitudeDelta: 0.009, longitudeDelta: 0.009 }
-    : mapPlace === "Live" ? MAP_REGIONS.Rishikesh : MAP_REGIONS[mapPlace];
+  async function searchPlaces(category?: PlaceSearchCategory, showCorrection = true) {
+    const enteredQuery = searchText.trim();
+    const matchedCategory = category ?? categoryForQuery(enteredQuery);
+    const categoryOnlySearch = Boolean(matchedCategory?.include);
+    const query = matchedCategory && !categoryOnlySearch ? matchedCategory.query : enteredQuery;
+    if (!categoryOnlySearch && query.length < 2) {
+      setPlaceSearchError("Enter at least 2 characters to search for a place.");
+      setPlaceResults([]);
+      return;
+    }
+    if (placeSearchLoading) return;
+
+    setPlaceSearchLoading(true);
+    setPlaceSearchError("");
+    setPlaceSearchCorrection(
+      showCorrection && enteredQuery.length > 0
+        && matchedCategory && normalizeSearchText(enteredQuery) !== matchedCategory.query
+        ? `Corrected to ${matchedCategory.label}.`
+        : "",
+    );
+    setPlaceResults([]);
+    try {
+      const waitMs = Math.max(0, 1000 - (Date.now() - lastPlaceSearchAt.current));
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      lastPlaceSearchAt.current = Date.now();
+      const parameters = new URLSearchParams({
+        bbox: UTTARAKHAND_BBOX,
+        countrycode: "IN",
+        lang: "en",
+        limit: categoryOnlySearch ? "20" : "10",
+      });
+      if (categoryOnlySearch && matchedCategory?.include) {
+        parameters.set("include", matchedCategory.include);
+      } else {
+        parameters.set("q", query);
+      }
+      const response = await fetch(`https://photon.komoot.io/api/?${parameters.toString()}`);
+      if (!response.ok) throw new Error("Place search is unavailable. Please try again.");
+      const payload: unknown = await response.json();
+      if (!isRecord(payload) || !Array.isArray(payload.features)) {
+        throw new Error("Place search returned an unexpected response.");
+      }
+      const parsedResults = payload.features
+        .map(parsePlaceSearchResult)
+        .filter((result): result is PlaceSearchResult => result !== null);
+      const results = matchedCategory?.historicalOnly
+        ? parsedResults.filter(isHistoricalResult)
+        : parsedResults;
+      setPlaceResults(results);
+      if (results.length === 0) {
+        setPlaceSearchError("No matches found in Uttarakhand. Try a nearby landmark or another spelling.");
+      }
+    } catch (error) {
+      setPlaceSearchError(error instanceof Error ? error.message : "Place search is unavailable. Please try again.");
+    } finally {
+      setPlaceSearchLoading(false);
+    }
+  }
+
+  function selectPlace(place: PlaceSearchResult) {
+    setSearchedPlace(place);
+    setMapPlace("Search");
+    setPlaceResults([]);
+    setPlaceSearchError("");
+    setSearchText("");
+    setSearchOpen(false);
+  }
+
+  const cityPlace = mapPlace === "Search" ? "Live" : mapPlace;
+  const initialRegion = mapPlace === "Search" && searchedPlace
+    ? { latitude: searchedPlace.latitude, longitude: searchedPlace.longitude, latitudeDelta: 0.012, longitudeDelta: 0.012 }
+    : cityPlace === "Live" && location
+      ? { latitude: location.latitude, longitude: location.longitude, latitudeDelta: 0.009, longitudeDelta: 0.009 }
+      : cityPlace === "Live" ? MAP_REGIONS.Rishikesh : MAP_REGIONS[cityPlace];
   const displayedLocation = mapPlace === "Live" ? location : null;
+  const displayedSearchPlace = mapPlace === "Search" ? searchedPlace : null;
 
   if (sessionLoading) return <SafeAreaView style={styles.loader}><ActivityIndicator color={yellow} size="large" /></SafeAreaView>;
   if (!driver) return <Redirect href="/" />;
 
-  const earnings = preview ? 304.54 : (driver as Driver & { todayEarnings?: number }).todayEarnings;
-  const todayRides = preview ? 8 : (driver as Driver & { ridesToday?: number }).ridesToday;
+  const earnings = preview
+    ? previewHistory.reduce((total, ride) => ride.status === "completed" ? total + (ride.fare ?? 0) : total, 0)
+    : todayFareEstimate;
+  const todayRides = preview ? 2 : todayCompletedRides;
 
   return (
     <SafeAreaView style={dashboardStyles.safe}>
       <View style={dashboardStyles.stage}>
-        <DriverMap location={displayedLocation} initialRegion={initialRegion} preview={preview} />
+        <DriverMap location={displayedLocation} initialRegion={initialRegion} searchPlace={displayedSearchPlace} preview={preview} />
         <View style={[dashboardStyles.topBar, online ? dashboardStyles.onlineBar : dashboardStyles.offlineBar]}>
           <View style={dashboardStyles.topBarInner}>
             <View style={dashboardStyles.onlineHeading}>
-              <Text style={dashboardStyles.onlineTitle}>{online ? "You’re online" : "You’re offline"}</Text>
+              <View style={dashboardStyles.onlineStatusCopy}>
+                <Text style={dashboardStyles.onlineTitle}>{online ? "You’re online" : "You’re offline"}</Text>
+                {online && !preview ? <Text style={dashboardStyles.connectionHint}>{liveOffersConnected ? "Live offers · polling backup" : "Polling offers"}</Text> : null}
+              </View>
               {online ? <MaterialCommunityIcons name="check-circle" size={19} color={white} /> : null}
             </View>
             <Switch
@@ -275,7 +589,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
               trackColor={{ false: "#6E7886", true: "#119754" }}
               thumbColor={white}
             />
-            <Pressable accessibilityRole="button" accessibilityLabel="Search ride requests" style={dashboardStyles.headerIcon} onPress={() => setSearchOpen((visible) => !visible)}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Search places" style={dashboardStyles.headerIcon} onPress={() => setSearchOpen((visible) => !visible)}>
               <MaterialCommunityIcons name={searchOpen ? "close" : "magnify"} size={25} color={white} />
             </Pressable>
           </View>
@@ -291,17 +605,32 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
         <View pointerEvents="box-none" style={dashboardStyles.topOverlay}>
           <View style={dashboardStyles.earningsCard}>
             <View style={dashboardStyles.earningsCopy}>
-              <Text style={dashboardStyles.earningsLabel}>Today’s earnings</Text>
-              <Text style={dashboardStyles.ridesPill}>{todayRides === undefined ? `${completedRides} completed` : `${todayRides} rides`}</Text>
+              <Text style={dashboardStyles.earningsLabel}>{preview ? "Sample fare estimates" : "Today’s estimated fares"}</Text>
+              <Text style={dashboardStyles.ridesPill}>{todayRides === undefined ? "Trips loading" : `${todayRides} trips today`}</Text>
             </View>
-            <Text style={dashboardStyles.earningsValue}>{earnings === undefined ? "₹ —" : `₹${earnings.toFixed(2)}`}</Text>
+            <Text style={dashboardStyles.earningsValue}>{earnings === undefined ? "N/A" : `~₹${earnings.toFixed(2)}`}</Text>
           </View>
         </View>
 
-        {!searchOpen ? <View style={dashboardStyles.mapCityStripWrap}>
+        {!searchOpen && mapPlace === "Search" && searchedPlace ? (
+          <View style={dashboardStyles.mapCityStripWrap}>
+            <View style={dashboardStyles.selectedPlaceStrip}>
+              <View style={dashboardStyles.selectedPlaceCopy}>
+                <Text style={dashboardStyles.selectedPlaceEyebrow}>MAP LOCATION</Text>
+                <Text numberOfLines={1} style={dashboardStyles.selectedPlaceName}>{searchedPlace.displayName}</Text>
+              </View>
+              <Pressable accessibilityRole="button" style={dashboardStyles.selectedStreetView} onPress={() => void openStreetView()}>
+                <MaterialCommunityIcons name="google-street-view" size={16} color={white} />
+                <Text style={dashboardStyles.selectedStreetViewText}>Street View</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
+        {!searchOpen && mapPlace !== "Search" ? <View style={dashboardStyles.mapCityStripWrap}>
           <View style={dashboardStyles.mapCityStrip}>
             {(["Live", "Rishikesh", "Dehradun", "Haridwar"] as const).map((place) => (
-              <Pressable key={place} accessibilityRole="button" accessibilityLabel={`Show ${place} map`} accessibilityState={{ selected: mapPlace === place }} style={[dashboardStyles.mapCityButton, mapPlace === place && dashboardStyles.mapCitySelected]} onPress={() => setMapPlace(place)}>
+              <Pressable key={place} accessibilityRole="button" accessibilityLabel={`Show ${place} map`} accessibilityState={{ selected: mapPlace === place }} style={[dashboardStyles.mapCityButton, mapPlace === place && dashboardStyles.mapCitySelected]} onPress={() => { setSearchedPlace(null); setMapPlace(place); }}>
                 <Text style={[dashboardStyles.mapCityText, mapPlace === place && dashboardStyles.mapCitySelectedText]}>{place}</Text>
               </Pressable>
             ))}
@@ -312,20 +641,73 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
           <View pointerEvents="box-none" style={dashboardStyles.searchOverlay}>
             <View style={dashboardStyles.searchPanel}>
               <MaterialCommunityIcons name="magnify" size={20} color={muted} />
-              <TextInput value={searchText} onChangeText={setSearchText} autoFocus placeholder="Search pickup or destination" placeholderTextColor="#8C95A4" style={dashboardStyles.searchInput} />
-              {searchText ? <Pressable onPress={() => setSearchText("")}><MaterialCommunityIcons name="close-circle" size={19} color={muted} /></Pressable> : null}
+              <TextInput
+                value={searchText}
+                onChangeText={(text) => {
+                  setSearchText(text);
+                  setSelectedPlaceCategory(null);
+                  setPlaceResults([]);
+                  setPlaceSearchError("");
+                  setPlaceSearchCorrection("");
+                }}
+                onSubmitEditing={() => void searchPlaces(selectedPlaceCategory ?? categoryForQuery(searchText))}
+                returnKeyType="search"
+                autoFocus
+                placeholder="Search a place or category"
+                placeholderTextColor="#8C95A4"
+                style={dashboardStyles.searchInput}
+              />
+              {searchText ? <Pressable accessibilityRole="button" accessibilityLabel="Clear place search" onPress={() => { setSearchText(""); setSelectedPlaceCategory(null); setPlaceResults([]); setPlaceSearchError(""); setPlaceSearchCorrection(""); }}><MaterialCommunityIcons name="close-circle" size={19} color={muted} /></Pressable> : null}
+              <Pressable accessibilityRole="button" accessibilityLabel="Find places" disabled={placeSearchLoading} style={dashboardStyles.searchSubmit} onPress={() => void searchPlaces(selectedPlaceCategory ?? categoryForQuery(searchText))}>
+                {placeSearchLoading ? <ActivityIndicator size="small" color={navy} /> : <MaterialCommunityIcons name="arrow-right" size={20} color={navy} />}
+              </Pressable>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={dashboardStyles.searchCategoryList} contentContainerStyle={dashboardStyles.searchCategoryContent}>
+              {PLACE_SEARCH_CATEGORIES.map((category) => (
+                <Pressable
+                  key={category.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Search ${category.label.toLowerCase()} in Uttarakhand`}
+                  style={[dashboardStyles.searchCategory, selectedPlaceCategory?.id === category.id && dashboardStyles.searchCategorySelected]}
+                  onPress={() => {
+                    setSearchText(category.query);
+                    setSelectedPlaceCategory(category);
+                    void searchPlaces(category, false);
+                  }}
+                >
+                  <Text style={[dashboardStyles.searchCategoryText, selectedPlaceCategory?.id === category.id && dashboardStyles.searchCategoryTextSelected]}>{category.label}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <View style={dashboardStyles.searchResults}>
+              <Text style={dashboardStyles.searchHint}>Uttarakhand only · typo-tolerant place search.</Text>
+              {placeSearchCorrection ? <Text style={dashboardStyles.searchCorrection}>{placeSearchCorrection}</Text> : null}
+              {placeSearchError ? <Text style={dashboardStyles.searchError}>{placeSearchError}</Text> : null}
+              {placeSearchLoading ? <Text style={dashboardStyles.searchHint}>Searching Uttarakhand places…</Text> : null}
+              <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                {placeResults.map((place) => (
+                  <Pressable key={place.id} accessibilityRole="button" style={dashboardStyles.searchResult} onPress={() => selectPlace(place)}>
+                    <MaterialCommunityIcons name="map-marker-outline" size={18} color="#D9534F" />
+                    <View style={dashboardStyles.searchResultCopy}>
+                      <Text numberOfLines={2} style={dashboardStyles.searchResultText}>{place.displayName}</Text>
+                      <Text style={dashboardStyles.searchResultCategory}>{place.category}</Text>
+                    </View>
+                    <MaterialCommunityIcons name="chevron-right" size={18} color={muted} />
+                  </Pressable>
+                ))}
+              </ScrollView>
             </View>
           </View>
         ) : null}
 
         <View style={[dashboardStyles.mapControls, offeredRide && dashboardStyles.mapControlsRaised, activeRide && dashboardStyles.mapControlsRaised]}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Safety information" style={dashboardStyles.mapButton} onPress={() => Alert.alert("Safety", "Your location is shared while you’re online or on an active ride.")}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Safety information" style={dashboardStyles.mapButton} onPress={() => Alert.alert("Safety & location", `Driver profile: ${driver.profileStatus}. ${locationSharingState === "sharing" ? "Your location is shared with dispatch for nearby ride matching while online or on a trip." : "Your location is not currently being sent to dispatch."} It is not sent to support.`)}>
             <MaterialCommunityIcons name="shield-check" size={21} color="#16243D" />
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Open Street View" style={dashboardStyles.mapButton} onPress={() => void openStreetView()}>
             <MaterialCommunityIcons name="google-street-view" size={21} color="#16243D" />
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Recenter map" style={dashboardStyles.mapButton} onPress={() => setMapPlace("Live")}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Recenter map" style={dashboardStyles.mapButton} onPress={() => { setSearchedPlace(null); setMapPlace("Live"); }}>
             <MaterialCommunityIcons name="crosshairs-gps" size={21} color="#16243D" />
           </Pressable>
         </View>
@@ -403,14 +785,60 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
           <View pointerEvents="box-none" style={dashboardStyles.bottomOverlay}>
             <View style={dashboardStyles.tabPanel}>
               {activeTab === "earnings" ? <>
-                <Text style={dashboardStyles.panelEyebrow}>YOUR DAY</Text>
-                <Text style={dashboardStyles.panelTitle}>Today’s earnings</Text>
-                <Text style={dashboardStyles.panelAmount}>{earnings === undefined ? "₹ —" : `₹${earnings.toFixed(2)}`}</Text>
-                <Text style={dashboardStyles.panelHint}>{todayRides === undefined ? "Earnings will appear when trip totals sync." : `${todayRides} completed rides today`}</Text>
+                <Text style={dashboardStyles.panelEyebrow}>{preview ? "SAMPLE · FARE ESTIMATE" : "FARE ESTIMATE"}</Text>
+                <Text style={dashboardStyles.panelTitle}>Today’s completed fares</Text>
+                <Text style={dashboardStyles.panelAmount}>{!statsLoaded ? "Loading…" : earnings === undefined ? "Unavailable" : `~₹${earnings.toFixed(2)}`}</Text>
+                <Text style={dashboardStyles.panelHint}>{!statsLoaded ? "Loading today’s trip totals." : earnings === undefined ? "Today’s fare estimates are unavailable." : `${todayRides ?? 0} completed trips · Estimate only, not a payout.`}</Text>
+                <View style={dashboardStyles.performanceStats}>
+                  <View style={dashboardStyles.performanceStat}>
+                    <Text style={dashboardStyles.performanceValue}>{completedRides}</Text>
+                    <Text style={dashboardStyles.performanceLabel}>COMPLETED</Text>
+                  </View>
+                  <View style={dashboardStyles.performanceDivider} />
+                  <View style={dashboardStyles.performanceStat}>
+                    <Text style={dashboardStyles.performanceValue}>{cancelledRides}</Text>
+                    <Text style={dashboardStyles.performanceLabel}>CANCELLED</Text>
+                  </View>
+                </View>
+                <Pressable style={dashboardStyles.historyLink} onPress={() => setActiveTab("trips")}>
+                  <Text style={dashboardStyles.historyLinkText}>View trip history</Text>
+                  <MaterialCommunityIcons name="chevron-right" size={19} color={navy} />
+                </Pressable>
+              </> : activeTab === "trips" ? <>
+                <Text style={dashboardStyles.panelEyebrow}>YOUR ACTIVITY</Text>
+                <Text style={dashboardStyles.panelTitle}>Trip history</Text>
+                {historyLoading ? <ActivityIndicator style={dashboardStyles.historyLoading} color={navy} /> : null}
+                {historyProblem ? <Text style={dashboardStyles.panelHint}>{historyProblem}</Text> : null}
+                {!historyLoading && !historyProblem && rideHistory.length === 0 ? (
+                  <Text style={dashboardStyles.panelHint}>Completed and cancelled trips will appear here.</Text>
+                ) : null}
+                <ScrollView style={dashboardStyles.historyList} showsVerticalScrollIndicator={false}>
+                  {rideHistory.map((ride) => (
+                    <View key={ride.id} style={dashboardStyles.historyRow}>
+                      <View style={dashboardStyles.historyIcon}>
+                        <MaterialCommunityIcons name={ride.status === "completed" ? "check" : "close"} size={16} color={ride.status === "completed" ? "#228550" : "#B74747"} />
+                      </View>
+                      <View style={dashboardStyles.historyRoute}>
+                        <Text numberOfLines={1} style={dashboardStyles.historyAddress}>{ride.pickup}</Text>
+                        <Text numberOfLines={1} style={dashboardStyles.historyDestination}>{ride.destination}</Text>
+                        <Text style={dashboardStyles.historyDate}>{formatRideDate(ride.completedAt ?? ride.requestedAt)}</Text>
+                      </View>
+                      <Text style={dashboardStyles.historyFare}>{ride.fare === undefined ? "—" : `~₹${ride.fare.toFixed(0)}`}</Text>
+                    </View>
+                  ))}
+                </ScrollView>
               </> : activeTab === "alerts" ? <>
-                <Text style={dashboardStyles.panelEyebrow}>UPDATES</Text>
-                <Text style={dashboardStyles.panelTitle}>Notifications</Text>
-                <Text style={dashboardStyles.panelHint}>{problem || "You’re all caught up. New ride and account updates will appear here."}</Text>
+                <Text style={dashboardStyles.panelEyebrow}>SAFETY & COMPLIANCE</Text>
+                <Text style={dashboardStyles.panelTitle}>Driver status</Text>
+                <View style={dashboardStyles.safetyStatus}>
+                  <MaterialCommunityIcons name={driver.profileStatus === "approved" ? "shield-check" : "shield-alert-outline"} size={20} color={driver.profileStatus === "approved" ? "#228550" : "#B88616"} />
+                  <View style={dashboardStyles.safetyCopy}>
+                    <Text style={dashboardStyles.safetyTitle}>Profile {driver.profileStatus}</Text>
+                    <Text style={dashboardStyles.safetySubtitle}>{driver.vehicleModel || driver.vehicleType} · {driver.vehicleNumber}</Text>
+                  </View>
+                </View>
+                <Text style={dashboardStyles.panelHint}>{locationSharingState === "sharing" ? "Live location is shared with dispatch for nearby ride matching while online or on a trip." : locationSharingState === "waiting" ? "Waiting to send your current location for nearby ride matching." : locationSharingState === "error" ? "Location sharing is unavailable; nearby ride matching may not work." : "You’re offline; your location is not being sent to dispatch."}</Text>
+                <Text style={dashboardStyles.safetyNotice}>Emergency and in-app support services are not connected yet.</Text>
               </> : <>
                 <Text style={dashboardStyles.panelEyebrow}>DRIVER PROFILE</Text>
                 <Text style={dashboardStyles.panelTitle}>{driver.fullName}</Text>
@@ -431,7 +859,8 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
             {([
               ["home", "home-variant", "Home"],
               ["earnings", "chart-bar", "Earnings"],
-              ["alerts", "bell-outline", "Alerts"],
+              ["trips", "car-multiple", "Trips"],
+              ["alerts", "shield-check-outline", "Safety"],
               ["profile", "account-outline", "Profile"],
             ] as const).map(([tab, icon, label]) => (
               <Pressable key={tab} accessibilityRole="button" accessibilityLabel={label} style={dashboardStyles.tabButton} onPress={() => setActiveTab(tab)}>
@@ -453,8 +882,10 @@ const dashboardStyles = StyleSheet.create({
   topBarInner: { width: "100%", maxWidth: 480, minHeight: 62, alignSelf: "center", paddingHorizontal: 16, flexDirection: "row", alignItems: "center", gap: 12 },
   onlineBar: { backgroundColor: "#22B96B" },
   offlineBar: { backgroundColor: "#596477" },
-  onlineHeading: { flex: 1, flexDirection: "row", alignItems: "center", gap: 5 },
+  onlineHeading: { flex: 1, flexDirection: "row", alignItems: "center", gap: 7 },
+  onlineStatusCopy: { flex: 1, gap: 2 },
   onlineTitle: { color: white, fontSize: 17, fontWeight: "800" },
+  connectionHint: { color: "#E2F8EC", fontSize: 9, fontWeight: "700" },
   headerIcon: { width: 38, height: 38, alignItems: "center", justifyContent: "center" },
   topOverlay: { position: "absolute", top: 74, left: 0, right: 0, paddingHorizontal: 12, alignItems: "center", zIndex: 900 },
   earningsCard: { width: "100%", maxWidth: 460, minHeight: 64, backgroundColor: white, borderRadius: 11, paddingHorizontal: 14, paddingVertical: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", elevation: 5, shadowColor: "#14203B", shadowOpacity: 0.14, shadowRadius: 14, shadowOffset: { width: 0, height: 4 } },
@@ -469,8 +900,29 @@ const dashboardStyles = StyleSheet.create({
   mapCitySelected: { backgroundColor: "#22B96B" },
   mapCityText: { color: "#58616E", fontSize: 9, fontWeight: "800" },
   mapCitySelectedText: { color: white },
+  selectedPlaceStrip: { width: "100%", maxWidth: 460, minHeight: 48, padding: 8, flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: white, borderRadius: 10, elevation: 5 },
+  selectedPlaceCopy: { flex: 1, gap: 3 },
+  selectedPlaceEyebrow: { color: "#788291", fontSize: 8, fontWeight: "800" },
+  selectedPlaceName: { color: navy, fontSize: 11, fontWeight: "700" },
+  selectedStreetView: { minHeight: 34, paddingHorizontal: 9, flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "#202B3D", borderRadius: 7 },
+  selectedStreetViewText: { color: white, fontSize: 10, fontWeight: "700" },
   searchPanel: { width: "100%", maxWidth: 460, minHeight: 48, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 9, backgroundColor: white, borderRadius: 10, elevation: 6 },
   searchInput: { flex: 1, color: navy, fontSize: 13, paddingVertical: 9, outlineStyle: "none" } as never,
+  searchSubmit: { width: 30, height: 34, alignItems: "center", justifyContent: "center" },
+  searchCategoryList: { width: "100%", maxWidth: 460, maxHeight: 35, marginTop: 5 },
+  searchCategoryContent: { alignItems: "center", gap: 6, paddingRight: 8 },
+  searchCategory: { minHeight: 29, paddingHorizontal: 10, alignItems: "center", justifyContent: "center", backgroundColor: white, borderRadius: 15, elevation: 3 },
+  searchCategorySelected: { backgroundColor: "#22B96B" },
+  searchCategoryText: { color: "#58616E", fontSize: 10, fontWeight: "700" },
+  searchCategoryTextSelected: { color: white },
+  searchResults: { width: "100%", maxWidth: 460, maxHeight: 230, marginTop: 5, paddingHorizontal: 10, backgroundColor: white, borderRadius: 10, elevation: 6 },
+  searchError: { paddingVertical: 10, color: "#A42D2D", fontSize: 11, fontWeight: "600" },
+  searchHint: { paddingVertical: 10, color: muted, fontSize: 11 },
+  searchCorrection: { paddingTop: 8, color: "#16864B", fontSize: 11, fontWeight: "700" },
+  searchResult: { minHeight: 45, paddingVertical: 7, flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderTopColor: "#EFF1F4" },
+  searchResultCopy: { flex: 1, gap: 2 },
+  searchResultText: { flex: 1, color: navy, fontSize: 11, lineHeight: 15 },
+  searchResultCategory: { color: muted, fontSize: 9, textTransform: "capitalize" },
   mapControls: { position: "absolute", left: 13, bottom: 81, gap: 8, zIndex: 800 },
   mapControlsRaised: { bottom: 344 },
   mapAttribution: { position: "absolute", right: 12, bottom: 78, zIndex: 700, backgroundColor: "rgba(255,255,255,0.9)", borderRadius: 4, paddingHorizontal: 5, paddingVertical: 3 },
@@ -517,11 +969,32 @@ const dashboardStyles = StyleSheet.create({
   statusCopy: { flex: 1 },
   statusTitle: { color: navy, fontSize: 12, fontWeight: "800" },
   statusSub: { color: muted, fontSize: 10, lineHeight: 14, marginTop: 3 },
-  tabPanel: { width: "100%", maxWidth: 460, padding: 17, backgroundColor: white, borderRadius: 14, elevation: 6, shadowColor: "#16243D", shadowOpacity: 0.15, shadowRadius: 12, shadowOffset: { width: 0, height: 3 } },
+  tabPanel: { width: "100%", maxWidth: 460, maxHeight: "72%", padding: 17, backgroundColor: white, borderRadius: 14, elevation: 6, shadowColor: "#16243D", shadowOpacity: 0.15, shadowRadius: 12, shadowOffset: { width: 0, height: 3 } },
   panelEyebrow: { color: "#727A87", fontSize: 9, fontWeight: "900", letterSpacing: 0.8 },
   panelTitle: { color: "#141820", fontSize: 18, fontWeight: "900", marginTop: 5 },
   panelAmount: { color: "#111111", fontSize: 28, fontWeight: "900", marginTop: 8 },
   panelHint: { color: muted, fontSize: 11, lineHeight: 16, marginTop: 5 },
+  performanceStats: { flexDirection: "row", alignItems: "center", marginTop: 15, paddingVertical: 12, borderTopWidth: 1, borderBottomWidth: 1, borderColor: "#E7E9ED" },
+  performanceStat: { flex: 1, alignItems: "center", gap: 3 },
+  performanceValue: { color: navy, fontSize: 19, fontWeight: "900" },
+  performanceLabel: { color: muted, fontSize: 8, fontWeight: "800", letterSpacing: 0.6 },
+  performanceDivider: { height: 28, width: 1, backgroundColor: "#E7E9ED" },
+  historyLink: { minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4 },
+  historyLinkText: { color: navy, fontSize: 12, fontWeight: "800" },
+  historyLoading: { marginVertical: 18 },
+  historyList: { marginTop: 10 },
+  historyRow: { minHeight: 69, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10, borderTopWidth: 1, borderColor: "#E7E9ED" },
+  historyIcon: { width: 29, height: 29, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: "#F0F3F7" },
+  historyRoute: { flex: 1, gap: 3 },
+  historyAddress: { color: "#282D35", fontSize: 11, fontWeight: "700" },
+  historyDestination: { color: muted, fontSize: 10 },
+  historyDate: { color: "#9299A5", fontSize: 9, textTransform: "capitalize" },
+  historyFare: { color: navy, fontSize: 12, fontWeight: "800" },
+  safetyStatus: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 13, marginTop: 12, borderTopWidth: 1, borderBottomWidth: 1, borderColor: "#E7E9ED" },
+  safetyCopy: { flex: 1, gap: 3 },
+  safetyTitle: { color: navy, fontSize: 12, fontWeight: "800", textTransform: "capitalize" },
+  safetySubtitle: { color: muted, fontSize: 10 },
+  safetyNotice: { color: muted, fontSize: 10, lineHeight: 15, marginTop: 10 },
   profileRows: { gap: 8, marginTop: 12 },
   profileLine: { color: "#4C5360", fontSize: 12 },
   profileLink: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: 9, borderTopWidth: 1, borderColor: "#E7E9ED", marginTop: 9, paddingTop: 8 },

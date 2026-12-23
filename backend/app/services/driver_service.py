@@ -55,9 +55,12 @@ def set_availability(database, driver: dict, requested: AvailabilityStatus) -> d
         ensure_driver_active(driver)
     if driver["availability_status"] == AvailabilityStatus.ON_RIDE and requested == AvailabilityStatus.OFFLINE:
         raise HTTPException(status_code=409, detail="Finish or cancel the active ride before going offline")
+    update = {"$set": {"availability_status": requested, "updated_at": utc_now()}}
+    if requested == AvailabilityStatus.OFFLINE:
+        update["$unset"] = {"current_location": "", "location_updated_at": ""}
     database.drivers.update_one(
         {"_id": driver["_id"], "availability_status": {"$ne": AvailabilityStatus.ON_RIDE}},
-        {"$set": {"availability_status": requested, "updated_at": utc_now()}},
+        update,
     )
     return database.drivers.find_one({"_id": driver["_id"]})
 

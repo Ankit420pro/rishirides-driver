@@ -1,6 +1,6 @@
 # Rishiides Driver (Expo)
 
-The Expo driver app uses the FastAPI backend in `backend/` for driver login, availability, ride requests, ride status, and completed-ride counts. Passenger ride requests are stored in MongoDB, so the app polls the authenticated driver endpoints rather than listening to Firestore.
+The Expo driver app uses the FastAPI backend in `backend/` for driver login, availability, ride requests, ride status, trip history, and driver stats. Today's fare total is an estimate based on completed ride fare estimates in India local time; it is not a payout, wallet balance, or net earnings figure. Passenger ride requests are stored in MongoDB, so the app polls the authenticated driver endpoints rather than listening to Firestore.
 
 ## Run locally
 
@@ -19,9 +19,13 @@ Drivers sign in with the phone number and password registered in the backend. To
 
 - Available offers poll `GET /api/rides/available` every five seconds while the driver is approved and online.
 - Accepting, status changes, availability, active rides, and completed counts use the authenticated FastAPI driver endpoints.
-- Location permission is used to center the local map while working. The current FastAPI backend does not persist live driver coordinates.
+- The dashboard shows completed/cancelled trip counts and today's completed-fare estimate. Trip history shows completed and cancelled rides; the fare amounts are estimates, not payout records.
+- While online or on an active ride, location is sent to FastAPI and stored as a GeoJSON point for 3 km nearby matching; locations older than 60 seconds are excluded, and the point is cleared when the driver goes offline. Location is not sent to support.
+- Connected foreground drivers receive authenticated WebSocket offer signals. Five-second polling remains the fallback; background push notifications are not configured.
+- Safety status shows driver approval and on-device map location availability. Emergency calling and in-app support are not connected.
 - The web map uses OpenStreetMap tiles via Leaflet; native maps use the same OSM tile source through `react-native-maps`. Attribution is displayed in-app.
-- The Street View control opens Google Maps at the selected city or current coordinates. Panoramic imagery is subject to Google coverage and is not part of OpenStreetMap.
+- The driver map is constrained to Uttarakhand's rectangular geographic extent (not a state-shaped mask). Place search uses Photon/OpenStreetMap for typo-tolerant place lookup, with category shortcuts for schools, hospitals, restaurants, cafes, historical sites and police. Results are filtered to Uttarakhand; selecting one recenters the map and marks it. Use the existing OpenStreetMap attribution and keep public Photon searches occasional.
+- The Street View control opens Google Maps at the selected place, city, or current coordinates. Panoramic imagery is subject to Google coverage and is not part of OpenStreetMap.
 - In development, `/driver/Driver-dashboard?preview=1` shows sample Rishikesh, Dehradun, and Haridwar rides. Preview actions do not call the API.
 
 ## Registration

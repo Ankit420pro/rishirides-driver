@@ -3,7 +3,9 @@ import {
   acceptRide,
   fetchActiveRides,
   fetchAvailableRides,
+  fetchRideHistory,
   fetchDriverStats,
+  connectDriverOffers,
   loadDriver,
   loginDriver,
   logoutDriver,
@@ -11,6 +13,7 @@ import {
   restoreDriverSession,
   setDriverAvailability,
   submitDriverRegistration,
+  updateDriverLocation,
   updateRideStatus,
 } from "./driverApi";
 
@@ -41,6 +44,8 @@ export type Ride = {
   passengerName?: string;
   status: string;
   driverUid?: string;
+  requestedAt?: string;
+  completedAt?: string;
 };
 
 export function useSession() {
@@ -80,7 +85,10 @@ export function useSession() {
     submitRegistration: submitDriverRegistration,
     fetchAvailableRides,
     fetchActiveRides,
+    fetchRideHistory,
     fetchStats: fetchDriverStats,
+    connectDriverOffers,
+    updateLocation: updateDriverLocation,
     setAvailability: setDriverAvailability,
     acceptRide,
     updateRide: updateRideStatus,

@@ -1,17 +1,33 @@
+import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import MapView, { Marker, UrlTile, type Region } from "react-native-maps";
 import type { LocationObjectCoords } from "expo-location";
+import { UTTARAKHAND_BOUNDS } from "../constants/uttarakhand";
 import { styles } from "../styles";
 
-export function DriverMap({ location, initialRegion }: {
+export function DriverMap({ location, initialRegion, searchPlace }: {
   location: LocationObjectCoords | null;
   initialRegion: Region;
+  searchPlace: { latitude: number; longitude: number; displayName: string } | null;
   preview?: boolean;
 }) {
+  const [region, setRegion] = useState(() => constrainRegion(initialRegion));
+
+  useEffect(() => {
+    setRegion(constrainRegion(initialRegion));
+  }, [initialRegion.latitude, initialRegion.longitude, initialRegion.latitudeDelta, initialRegion.longitudeDelta]);
+
+  function handleRegionChange(nextRegion: Region) {
+    const constrainedRegion = constrainRegion(nextRegion);
+    setRegion((currentRegion) => regionsEqual(currentRegion, constrainedRegion) ? currentRegion : constrainedRegion);
+  }
+
   return (
     <MapView
       style={styles.map}
-      region={initialRegion}
+      region={region}
+      onRegionChangeComplete={handleRegionChange}
+      maxZoomLevel={19}
       mapType={Platform.OS === "android" ? "none" : "standard"}
       showsMyLocationButton={false}
     >
@@ -23,6 +39,37 @@ export function DriverMap({ location, initialRegion }: {
         shouldReplaceMapContent={Platform.OS === "ios"}
       />
       {location ? <Marker coordinate={{ latitude: location.latitude, longitude: location.longitude }} title="Your location" /> : null}
+      {searchPlace ? (
+        <Marker
+          coordinate={{ latitude: searchPlace.latitude, longitude: searchPlace.longitude }}
+          title={searchPlace.displayName}
+          pinColor="#D9534F"
+        />
+      ) : null}
     </MapView>
   );
+}
+
+function constrainRegion(region: Region): Region {
+  const latitudeDelta = Math.min(region.latitudeDelta, UTTARAKHAND_BOUNDS.north - UTTARAKHAND_BOUNDS.south);
+  const longitudeDelta = Math.min(region.longitudeDelta, UTTARAKHAND_BOUNDS.east - UTTARAKHAND_BOUNDS.west);
+  return {
+    latitude: Math.max(
+      UTTARAKHAND_BOUNDS.south + latitudeDelta / 2,
+      Math.min(UTTARAKHAND_BOUNDS.north - latitudeDelta / 2, region.latitude),
+    ),
+    longitude: Math.max(
+      UTTARAKHAND_BOUNDS.west + longitudeDelta / 2,
+      Math.min(UTTARAKHAND_BOUNDS.east - longitudeDelta / 2, region.longitude),
+    ),
+    latitudeDelta,
+    longitudeDelta,
+  };
+}
+
+function regionsEqual(first: Region, second: Region): boolean {
+  return Math.abs(first.latitude - second.latitude) < 0.00001
+    && Math.abs(first.longitude - second.longitude) < 0.00001
+    && Math.abs(first.latitudeDelta - second.latitudeDelta) < 0.00001
+    && Math.abs(first.longitudeDelta - second.longitudeDelta) < 0.00001;
 }

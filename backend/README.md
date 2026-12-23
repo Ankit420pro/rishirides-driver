@@ -92,7 +92,8 @@ The API creates indexes at startup:
 
 - `drivers`: unique `email`, unique `phone`, compound approval/availability, vehicle type/registration date.
 - `passengers`: unique `phone`.
-- `rides`: ride status/request time, driver/status, passenger/request time.
+- `rides`: ride status/request time, driver/status, driver/status/completion time, passenger/request time, and pickup 2dsphere.
+- `drivers`: current-location 2dsphere index for nearby dispatch.
 - `admins`: unique email.
 - `revoked_tokens`: unique token ID and TTL expiration.
 - `admin_audit_logs`: descending event time.
@@ -121,8 +122,10 @@ All application routes use the `/api` prefix. Access tokens are sent as `Authori
 | PATCH | `/api/drivers/me/availability` | Driver; online requires approval |
 | GET | `/api/drivers/me/rides` | Driver's active rides |
 | GET | `/api/drivers/me/rides/history` | Driver's completed/cancelled rides |
-| GET | `/api/drivers/me/stats` | Driver's completed/cancelled ride counts |
-| GET | `/api/rides/available` | Approved online driver |
+| PATCH | `/api/drivers/me/location` | Approved online/on-ride driver; update current location |
+| GET | `/api/drivers/me/stats` | Driver's completed/cancelled counts and today's completed-fare estimate |
+| GET | `/api/rides/available` | Approved online driver; unassigned pickups within 3 km of fresh location |
+| WS | `/api/ws/driver-offers` | Approved online driver; authenticated offer-available events |
 | POST | `/api/rides/{ride_id}/accept` | Approved online driver; accepted ride and passenger ID/details |
 | PATCH | `/api/rides/{ride_id}/status` | Assigned driver |
 | POST | `/api/passengers/me/rides` | Passenger; request a ride |
@@ -184,11 +187,13 @@ Example passenger ride request:
 }
 ```
 
-Admin driver listing supports `page`, `page_size` (maximum 100), `search`, `profile_status`, `availability_status`, and `vehicle_type`. Ride discovery currently uses polling; clients can poll `/api/rides/available` while online. No unauthenticated real-time channel is exposed.
+Admin driver listing supports `page`, `page_size` (maximum 100), `search`, `profile_status`, `availability_status`, and `vehicle_type`. Passenger ride requests require pickup coordinates. The API stores GeoJSON points and uses 2dsphere indexes to match requested pickups to approved online drivers whose locations were updated in the last 60 seconds and are within 3 km. The driver's location is cleared when going offline.
+
+The driver WebSocket authenticates with a first JSON frame such as `{"type":"authenticate","token":"<access-token>"}`. It sends only a `ride_available` signal; the driver app then fetches offers through the authenticated API, which omits passenger identity until acceptance. The app continues polling every five seconds as a fallback. WebSocket connections are in process, so this implementation is for a single API worker; multiple workers require shared pub/sub such as Redis. Background push notifications are not configured.
 
 ## Connecting the Mobile App
 
-The Expo client lives in `mobile/` and includes driver signup/login, SecureStore access-token storage, approval state, online status, polling ride requests, ride progression, recent history, completed counts, errors and logout. Registration requests a WhatsApp code and persists a driver after valid OTP entry. Set `EXPO_PUBLIC_API_URL` to a reachable `/api` URL: Android emulator `http://10.0.2.2:8000/api`, iOS simulator or web `http://localhost:8000/api`, physical phone `http://<computer-LAN-IP>:8000/api`, and HTTPS in production. This is a separate client because no original Expo routes or authentication context were present to extend.
+The Expo client lives in `mobile/` and includes driver signup/login, SecureStore access-token storage, approval state, online status, foreground WebSocket ride signals with polling fallback, location updates, ride progression, recent history, fare estimates, errors and logout. Location is sent only while online or on an active ride. Registration requests a WhatsApp code and persists a driver after valid OTP entry. Set `EXPO_PUBLIC_API_URL` to a reachable `/api` URL: Android emulator `http://10.0.2.2:8000/api`, iOS simulator or web `http://localhost:8000/api`, physical phone `http://<computer-LAN-IP>:8000/api`, and HTTPS in production. This is a separate client because no original Expo routes or authentication context were present to extend.
 
 ## Connecting the Admin Dashboard
 
@@ -196,4 +201,4 @@ The React/Vite dashboard lives in `admin-web/`. It provides admin sign-in, overv
 
 ## Production Notes
 
-Use HTTPS, Atlas network access controls, a randomly generated secret, and managed secret storage in production. Configure `CORS_ORIGINS` with exact trusted web origins. Passenger ride creation and passenger authentication are deliberately outside this driver-only module. Notification delivery is polling-only in this initial API; an authenticated WebSocket or push service can be added alongside the passenger backend and event infrastructure. The Expo install reported 26 transitive npm audit findings in the current Expo toolchain; forced npm fixes recommend incompatible major downgrades and were not applied.
+Use HTTPS, Atlas network access controls, a randomly generated secret, and managed secret storage in production. Configure `CORS_ORIGINS` with exact trusted web origins. Passenger ride creation and passenger authentication are deliberately outside this driver-only module. Before scaling beyond one API worker, replace the in-process WebSocket registry with shared pub/sub and configure background push delivery. The Expo install reported 26 transitive npm audit findings in the current Expo toolchain; forced npm fixes recommend incompatible major downgrades and were not applied.

@@ -1,21 +1,29 @@
 import { useEffect, useState } from "react";
-import { CircleMarker, MapContainer, TileLayer, ZoomControl, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, TileLayer, Tooltip, ZoomControl, useMap } from "react-leaflet";
 import type { LocationObjectCoords } from "expo-location";
 import type { CSSProperties } from "react";
+import type { LatLngBoundsExpression } from "leaflet";
 import type { Region } from "react-native-maps";
+import { UTTARAKHAND_BOUNDS } from "../constants/uttarakhand";
 
 const leafletStylesheetUrl = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+const uttarakhandBounds: LatLngBoundsExpression = [
+  [UTTARAKHAND_BOUNDS.south, UTTARAKHAND_BOUNDS.west],
+  [UTTARAKHAND_BOUNDS.north, UTTARAKHAND_BOUNDS.east],
+];
 
-export function DriverMap({ location, initialRegion, preview = false }: {
+export function DriverMap({ location, initialRegion, searchPlace, preview = false }: {
   location: LocationObjectCoords | null;
   initialRegion: Region;
+  searchPlace: { latitude: number; longitude: number; displayName: string } | null;
   preview?: boolean;
 }) {
   const [stylesheetStatus, setStylesheetStatus] = useState<"loading" | "loaded" | "error">("loading");
-  const center: [number, number] = location
-    ? [location.latitude, location.longitude]
+  const center: [number, number] = searchPlace
+    ? [searchPlace.latitude, searchPlace.longitude]
+    : location ? [location.latitude, location.longitude]
     : [initialRegion.latitude, initialRegion.longitude];
-  const showMarker = Boolean(location) || preview;
+  const showMarker = Boolean(location) || (preview && !searchPlace);
 
   useEffect(() => {
     const stylesheet = document.createElement("link");
@@ -37,27 +45,55 @@ export function DriverMap({ location, initialRegion, preview = false }: {
   }
 
   return (
-    <MapContainer center={center} zoom={16} zoomControl={false} attributionControl={false} scrollWheelZoom style={mapContainerStyle}>
+    <MapContainer
+      center={center}
+      zoom={16}
+      maxBounds={uttarakhandBounds}
+      maxBoundsViscosity={1}
+      zoomControl={false}
+      attributionControl={false}
+      scrollWheelZoom
+      style={mapContainerStyle}
+    >
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         maxZoom={19}
       />
       <ZoomControl position="bottomright" />
-      <MapCamera center={center} />
+      <MapCamera center={center} focusZoom={location || searchPlace ? 15 : undefined} />
       {showMarker ? <>
         <CircleMarker center={center} radius={27} pathOptions={{ color: "#2BBF76", weight: 1, opacity: 0.1, fillColor: "#2BBF76", fillOpacity: 0.15 }} />
         <CircleMarker center={center} radius={10} pathOptions={{ color: "#FFFFFF", weight: 3, fillColor: "#20B96D", fillOpacity: 1 }} />
       </> : null}
+      {searchPlace ? (
+        <CircleMarker
+          center={[searchPlace.latitude, searchPlace.longitude]}
+          radius={10}
+          pathOptions={{ color: "#FFFFFF", weight: 3, fillColor: "#D9534F", fillOpacity: 1 }}
+        >
+          <Tooltip direction="top">{searchPlace.displayName}</Tooltip>
+        </CircleMarker>
+      ) : null}
     </MapContainer>
   );
 }
 
-function MapCamera({ center }: { center: [number, number] }) {
+function MapCamera({ center, focusZoom }: { center: [number, number]; focusZoom?: number }) {
   const map = useMap();
   useEffect(() => {
-    map.setView(center, map.getZoom(), { animate: false });
-  }, [center[0], center[1], map]);
+    const constrainMap = () => {
+      const minimumZoom = map.getBoundsZoom(uttarakhandBounds, true);
+      map.setMinZoom(minimumZoom);
+      map.setMaxBounds(uttarakhandBounds);
+      map.setView(center, Math.max(map.getZoom(), minimumZoom, focusZoom ?? 0), { animate: false });
+    };
+    constrainMap();
+    map.on("resize", constrainMap);
+    return () => {
+      map.off("resize", constrainMap);
+    };
+  }, [center[0], center[1], focusZoom, map]);
   return null;
 }
 

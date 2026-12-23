@@ -1,4 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -54,7 +56,29 @@ def get_my_ride_history(
 
 @router.get("/me/stats")
 def get_my_stats(driver=Depends(require_driver), database=Depends(get_database)):
+    today_start = datetime.now(ZoneInfo("Asia/Kolkata")).replace(
+        hour=0, minute=0, second=0, microsecond=0,
+    )
+    tomorrow_start = today_start + timedelta(days=1)
+    today_completed = list(database.rides.find({
+        "driver_id": driver["_id"],
+        "ride_status": RideStatus.COMPLETED,
+        "completed_at": {
+            "$gte": today_start.astimezone(timezone.utc),
+            "$lt": tomorrow_start.astimezone(timezone.utc),
+        },
+    }, {"fare_estimate": 1}))
+    today_fare_estimate = sum(
+        (
+            Decimal(str(ride["fare_estimate"]))
+            for ride in today_completed
+            if isinstance(ride.get("fare_estimate"), (int, float))
+        ),
+        Decimal("0"),
+    )
     return {
         "completed_rides": database.rides.count_documents({"driver_id": driver["_id"], "ride_status": "completed"}),
         "cancelled_rides": database.rides.count_documents({"driver_id": driver["_id"], "ride_status": "cancelled"}),
+        "today_completed_rides": len(today_completed),
+        "today_fare_estimate": float(today_fare_estimate.quantize(Decimal("0.01"))),
     }

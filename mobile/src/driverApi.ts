@@ -36,10 +36,17 @@ type ApiRide = {
   ride_status: string;
   driver_id?: string | null;
   passenger_name?: string | null;
+  requested_at?: string;
+  completed_at?: string | null;
 };
 
 type TokenResponse = { access_token: string };
-type DriverStats = { completed_rides: number; cancelled_rides: number };
+type DriverStats = {
+  completed_rides: number;
+  cancelled_rides: number;
+  today_completed_rides: number;
+  today_fare_estimate: number;
+};
 
 let cachedToken: string | null | undefined;
 
@@ -126,6 +133,8 @@ function toRide(value: ApiRide): Ride {
     passengerName: value.passenger_name ?? undefined,
     status: value.ride_status,
     driverUid: value.driver_id ?? undefined,
+    requestedAt: value.requested_at,
+    completedAt: value.completed_at ?? undefined,
   };
 }
 
@@ -163,8 +172,47 @@ export async function fetchActiveRides(): Promise<Ride[]> {
   return rides.map(toRide);
 }
 
+export async function fetchRideHistory(): Promise<Ride[]> {
+  const rides = await apiRequest<ApiRide[]>("drivers/me/rides/history");
+  return rides.map(toRide);
+}
+
 export async function fetchDriverStats(): Promise<DriverStats> {
   return apiRequest<DriverStats>("drivers/me/stats");
+}
+
+export async function updateDriverLocation(latitude: number, longitude: number): Promise<void> {
+  await apiRequest<null>("drivers/me/location", {
+    method: "PATCH",
+    body: { latitude, longitude },
+  });
+}
+
+export async function connectDriverOffers(
+  onRideAvailable: () => void,
+  onConnectionChange: (connected: boolean) => void,
+): Promise<() => void> {
+  const token = await readToken();
+  if (!token) throw new Error("Sign in again to receive live ride offers.");
+
+  const socket = new WebSocket(`${apiBaseUrl.replace(/^http/, "ws")}/ws/driver-offers`);
+  socket.onopen = () => socket.send(JSON.stringify({ type: "authenticate", token }));
+  socket.onmessage = (event) => {
+    if (typeof event.data !== "string") return;
+    let message: unknown;
+    try {
+      message = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (typeof message !== "object" || message === null || !("type" in message)) return;
+    if (message.type === "authenticated") onConnectionChange(true);
+    if (message.type === "ride_available") onRideAvailable();
+  };
+  socket.onerror = () => onConnectionChange(false);
+  socket.onclose = () => onConnectionChange(false);
+
+  return () => socket.close();
 }
 
 export async function setDriverAvailability(online: boolean): Promise<Driver> {
