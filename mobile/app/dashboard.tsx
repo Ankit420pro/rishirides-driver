@@ -183,6 +183,8 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [cancelledRides, setCancelledRides] = useState(0);
   const [todayFareEstimate, setTodayFareEstimate] = useState<number>();
   const [todayCompletedRides, setTodayCompletedRides] = useState<number>();
+  const [todayEarnings, setTodayEarnings] = useState<number>();
+  const [totalEarnings, setTotalEarnings] = useState<number>();
   const [statsLoaded, setStatsLoaded] = useState(false);
   const [rideHistory, setRideHistory] = useState<Ride[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -297,6 +299,12 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       setTodayFareEstimate(previewHistory.reduce((total, ride) => (
         ride.status === "completed" ? total + (ride.fare ?? 0) : total
       ), 0));
+      setTodayEarnings(previewHistory.reduce((total, ride) => (
+        ride.status === "completed" ? total + (ride.fare ?? 0) : total
+      ), 0));
+      setTotalEarnings(previewHistory.reduce((total, ride) => (
+        ride.status === "completed" ? total + (ride.fare ?? 0) : total
+      ), 0));
       setTodayCompletedRides(2);
       setStatsLoaded(true);
       return;
@@ -306,11 +314,14 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
     const refresh = async () => {
       try {
         const stats = await actions.fetchStats();
+        const earnings = await actions.fetchEarnings();
         if (active) {
           setCompletedRides(stats.completed_rides);
           setCancelledRides(stats.cancelled_rides);
           setTodayFareEstimate(stats.today_fare_estimate);
           setTodayCompletedRides(stats.today_completed_rides);
+          setTodayEarnings(earnings.today_earnings);
+          setTotalEarnings(earnings.total_earnings);
           setStatsLoaded(true);
         }
       } catch (error) {
@@ -326,7 +337,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       active = false;
       clearInterval(timer);
     };
-  }, [actions.fetchStats, driver?.uid, preview]);
+  }, [actions.fetchStats, actions.fetchEarnings, driver?.uid, preview]);
 
   useEffect(() => {
     if (activeTab !== "trips") return;
@@ -437,6 +448,23 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       await refreshDriver();
     } catch (error) {
       Alert.alert("Ride is no longer available", error instanceof Error ? error.message : "Refresh and try again.");
+    } finally {
+      setBusyRide("");
+    }
+  }
+
+  async function rejectRide(rideId: string) {
+    if (preview) {
+      setPassedRideIds((ids) => [...ids, rideId]);
+      return;
+    }
+    setBusyRide(rideId);
+    try {
+      await actions.rejectRide(rideId);
+      setRides((current) => current.filter((ride) => ride.id !== rideId));
+      setPassedRideIds((ids) => [...ids, rideId]);
+    } catch (error) {
+      Alert.alert("Ride could not be passed", error instanceof Error ? error.message : "Refresh and try again.");
     } finally {
       setBusyRide("");
     }
@@ -565,7 +593,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
 
   const earnings = preview
     ? previewHistory.reduce((total, ride) => ride.status === "completed" ? total + (ride.fare ?? 0) : total, 0)
-    : todayFareEstimate;
+    : (todayEarnings ?? todayFareEstimate);
   const todayRides = preview ? 2 : todayCompletedRides;
 
   return (
@@ -752,7 +780,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                   <Text style={dashboardStyles.offerFare}>{offeredRide.fare === undefined ? "₹ —" : `₹${offeredRide.fare.toFixed(2)}`}</Text>
                   <Text style={dashboardStyles.offerMeta}>{offeredRide.estimatedMinutes ? `${offeredRide.estimatedMinutes} min` : "Trip offer"}{offeredRide.distanceKm ? ` · ${offeredRide.distanceKm} km` : ""}</Text>
                 </View>
-                <Pressable accessibilityRole="button" accessibilityLabel="Pass on ride" style={dashboardStyles.passButton} onPress={() => setPassedRideIds((ids) => [...ids, offeredRide.id])}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Pass on ride" disabled={Boolean(busyRide)} style={dashboardStyles.passButton} onPress={() => void rejectRide(offeredRide.id)}>
                   <Text style={dashboardStyles.passText}>Pass</Text><MaterialCommunityIcons name="close" size={18} color={white} />
                 </Pressable>
               </View>

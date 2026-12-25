@@ -26,6 +26,12 @@ def update_my_profile(payload: DriverProfileUpdate, driver=Depends(require_drive
     return public_driver(updated)
 
 
+@router.patch("/me", response_model=DriverPublic)
+def patch_my_profile(payload: DriverProfileUpdate, driver=Depends(require_driver), database=Depends(get_database)):
+    updated = update_profile(database, driver, payload.model_dump(mode="json", exclude_unset=True))
+    return public_driver(updated)
+
+
 @router.patch("/me/availability", response_model=DriverPublic)
 def update_my_availability(payload: AvailabilityUpdate, driver=Depends(require_driver), database=Depends(get_database)):
     updated = set_availability(database, driver, payload.availability_status)
@@ -81,4 +87,43 @@ def get_my_stats(driver=Depends(require_driver), database=Depends(get_database))
         "cancelled_rides": database.rides.count_documents({"driver_id": driver["_id"], "ride_status": "cancelled"}),
         "today_completed_rides": len(today_completed),
         "today_fare_estimate": float(today_fare_estimate.quantize(Decimal("0.01"))),
+    }
+
+
+@router.get("/me/earnings")
+def get_my_earnings(driver=Depends(require_driver), database=Depends(get_database)):
+    completed = list(database.rides.find({
+        "driver_id": driver["_id"],
+        "ride_status": RideStatus.COMPLETED,
+    }, {"fare_estimate": 1, "completed_at": 1}))
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = now - timedelta(days=7)
+    month_start = now - timedelta(days=30)
+
+    def earnings_since(start: datetime | None = None) -> float:
+        total = Decimal("0")
+        for ride in completed:
+            completed_at = ride.get("completed_at")
+            if start is not None:
+                if not isinstance(completed_at, datetime):
+                    continue
+                if completed_at.tzinfo is None:
+                    completed_at = completed_at.replace(tzinfo=timezone.utc)
+                if completed_at.astimezone(ZoneInfo("Asia/Kolkata")) < start:
+                    continue
+            fare = ride.get("fare_estimate")
+            if isinstance(fare, (int, float)):
+                total += Decimal(str(fare))
+        return float(total.quantize(Decimal("0.01")))
+
+    total = earnings_since()
+    return {
+        "driver_id": str(driver["_id"]),
+        "total_earnings": total,
+        "today_earnings": earnings_since(today_start),
+        "weekly_earnings": earnings_since(week_start),
+        "monthly_earnings": earnings_since(month_start),
+        "completed_rides": len(completed),
+        "currency": "INR",
     }

@@ -5,6 +5,7 @@ import {
   fetchAvailableRides,
   fetchRideHistory,
   fetchDriverStats,
+  fetchDriverEarnings,
   connectDriverOffers,
   loadDriver,
   loginDriver,
@@ -15,6 +16,8 @@ import {
   submitDriverRegistration,
   updateDriverLocation,
   updateRideStatus,
+  rejectRide,
+  updateDriverProfile,
 } from "./driverApi";
 
 export type Driver = {
@@ -87,11 +90,14 @@ export function useSession() {
     fetchActiveRides,
     fetchRideHistory,
     fetchStats: fetchDriverStats,
+    fetchEarnings: fetchDriverEarnings,
     connectDriverOffers,
     updateLocation: updateDriverLocation,
     setAvailability: setDriverAvailability,
     acceptRide,
+    rejectRide,
     updateRide: updateRideStatus,
+    updateProfile: updateDriverProfile,
   };
 
   async function logout() {

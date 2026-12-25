@@ -48,6 +48,15 @@ type DriverStats = {
   today_fare_estimate: number;
 };
 
+type DriverEarnings = {
+  total_earnings: number;
+  today_earnings: number;
+  weekly_earnings: number;
+  monthly_earnings: number;
+  completed_rides: number;
+  currency: string;
+};
+
 let cachedToken: string | null | undefined;
 
 async function readToken(): Promise<string | null> {
@@ -181,6 +190,25 @@ export async function fetchDriverStats(): Promise<DriverStats> {
   return apiRequest<DriverStats>("drivers/me/stats");
 }
 
+export async function fetchDriverEarnings(): Promise<DriverEarnings> {
+  return apiRequest<DriverEarnings>("drivers/me/earnings");
+}
+
+export async function updateDriverProfile(changes: {
+  full_name?: string;
+  email?: string;
+  vehicle_type?: Driver["vehicleType"];
+  vehicle_number?: string;
+  vehicle_model?: string;
+  vehicle_colour?: string;
+}): Promise<Driver> {
+  const value = await apiRequest<ApiDriver>("drivers/me", {
+    method: "PATCH",
+    body: changes,
+  });
+  return toDriver(value);
+}
+
 export async function updateDriverLocation(latitude: number, longitude: number): Promise<void> {
   await apiRequest<null>("drivers/me/location", {
     method: "PATCH",
@@ -226,6 +254,10 @@ export async function setDriverAvailability(online: boolean): Promise<Driver> {
 export async function acceptRide(rideId: string): Promise<Ride> {
   const value = await apiRequest<ApiRide>(`rides/${encodeURIComponent(rideId)}/accept`, { method: "POST" });
   return toRide(value);
+}
+
+export async function rejectRide(rideId: string): Promise<void> {
+  await apiRequest<null>(`rides/${encodeURIComponent(rideId)}/reject`, { method: "POST" });
 }
 
 export async function updateRideStatus(rideId: string, status: string): Promise<Ride> {

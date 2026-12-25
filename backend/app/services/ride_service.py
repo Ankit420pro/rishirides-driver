@@ -13,6 +13,7 @@ def public_ride(ride: dict, include_passenger_details: bool = True) -> dict:
     result = {key: ride.get(key) for key in (
         "passenger_id", "driver_id", "pickup_location", "destination", "pickup_coordinates",
         "destination_coordinates", "fare_estimate", "ride_status", "requested_at", "accepted_at", "completed_at",
+        "vehicle_type", "payment_method",
     )}
     result["id"] = str(ride["_id"])
     passenger = ride.get("passenger", {})
