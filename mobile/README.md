@@ -5,7 +5,7 @@ The Expo driver app uses the FastAPI backend in `backend/` for driver login, ava
 ## Run locally
 
 1. Start MongoDB and the FastAPI server from the repository's `backend/` setup instructions.
-2. Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL` to the backend `/api` URL. Use `http://localhost:8000/api` for web, `http://10.0.2.2:8000/api` for the Android emulator, or your computer's LAN IP for a physical device.
+2. Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL` to the backend origin. The provided example uses `http://192.168.0.101:8000`; use `http://10.0.2.2:8000` for an Android emulator.
 3. Install packages and start Expo:
 
 	```sh
@@ -34,7 +34,7 @@ Driver registration uses the persistent WhatsApp verification flow. It requests 
 
 If the app reports that the server cannot be reached, start the FastAPI server and check `EXPO_PUBLIC_API_URL`. It must point to a reachable backend host; use the computer's LAN IP for a physical device, not `localhost`. The client appends `/api` if it is omitted.
 
-Set `EXPO_PUBLIC_API_URL` in the app's local `.env` to the backend `/api` URL. Android emulator: `http://10.0.2.2:8000/api`; iOS simulator or web: `http://localhost:8000/api`; physical phone: `http://<computer-LAN-IP>:8000/api`. The API client appends `/api` if the configured URL only contains the server origin.
+Set `EXPO_PUBLIC_API_URL` in the app's local `.env` to the backend origin without `/api`. Physical phone: `http://192.168.0.101:8000`; Android emulator: `http://10.0.2.2:8000`; iOS simulator or web: `http://localhost:8000`. The API client appends `/api`.
 
 ## Legacy Firebase project
 
