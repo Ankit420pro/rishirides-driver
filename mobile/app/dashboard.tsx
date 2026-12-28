@@ -305,8 +305,8 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       (message) => {
         if (message.type !== "ride:location:updated" || message.role !== "passenger") return;
         const point = message.location;
-        if (typeof point !== "object" || point === null || Array.isArray(point)) return;
-        const { latitude, longitude } = point as { latitude?: unknown; longitude?: unknown };
+        if (!isRecord(point)) return;
+        const { latitude, longitude } = point;
         if (typeof latitude === "number" && typeof longitude === "number"
           && latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
           setPassengerLocation({ latitude, longitude });
@@ -664,6 +664,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
           rideDestination={activeRide?.destinationCoordinates
             ? { ...activeRide.destinationCoordinates, label: activeRide.destination }
             : null}
+          rideStatus={activeRide?.status}
           passengerLocation={passengerLocation}
           preview={preview}
         />

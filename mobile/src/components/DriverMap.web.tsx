@@ -18,6 +18,7 @@ export function DriverMap({
   searchPlace,
   ridePickup,
   rideDestination,
+  rideStatus,
   passengerLocation,
   preview = false,
 }: {
@@ -26,6 +27,7 @@ export function DriverMap({
   searchPlace: { latitude: number; longitude: number; displayName: string } | null;
   ridePickup?: { latitude: number; longitude: number; label: string } | null;
   rideDestination?: { latitude: number; longitude: number; label: string } | null;
+  rideStatus?: string;
   passengerLocation?: { latitude: number; longitude: number } | null;
   preview?: boolean;
 }) {
@@ -35,6 +37,15 @@ export function DriverMap({
     : location ? [location.latitude, location.longitude]
     : [initialRegion.latitude, initialRegion.longitude];
   const showMarker = Boolean(location) || (preview && !searchPlace);
+  const rideTarget = rideStatus === "in_progress" ? rideDestination : ridePickup;
+  const focusPoints = ridePickup && rideTarget
+    ? [
+        ...(location ? [[location.latitude, location.longitude] as [number, number]] : []),
+        [rideTarget.latitude, rideTarget.longitude] as [number, number],
+        ...(passengerLocation ? [[passengerLocation.latitude, passengerLocation.longitude] as [number, number]] : []),
+      ]
+    : [];
+  const focusKey = focusPoints.map((point) => point.join(",")).join(";");
 
   useEffect(() => {
     const stylesheet = document.createElement("link");
@@ -72,7 +83,7 @@ export function DriverMap({
         maxZoom={19}
       />
       <ZoomControl position="bottomright" />
-      <MapCamera center={center} focusZoom={location || searchPlace ? 15 : undefined} />
+      <MapCamera center={center} focusPoints={focusPoints} focusKey={focusKey} focusZoom={location || searchPlace ? 15 : undefined} />
       {showMarker ? <>
         <CircleMarker center={center} radius={27} pathOptions={{ color: "#2BBF76", weight: 1, opacity: 0.1, fillColor: "#2BBF76", fillOpacity: 0.15 }} />
         <CircleMarker center={center} radius={10} pathOptions={{ color: "#FFFFFF", weight: 3, fillColor: "#20B96D", fillOpacity: 1 }} />
@@ -117,9 +128,18 @@ export function DriverMap({
   );
 }
 
-function MapCamera({ center, focusZoom }: { center: [number, number]; focusZoom?: number }) {
+function MapCamera({ center, focusPoints, focusKey, focusZoom }: {
+  center: [number, number];
+  focusPoints: [number, number][];
+  focusKey: string;
+  focusZoom?: number;
+}) {
   const map = useMap();
   useEffect(() => {
+    if (focusPoints.length > 1) {
+      map.fitBounds(focusPoints, { padding: [40, 40], maxZoom: 15, animate: false });
+      return;
+    }
     const constrainMap = () => {
       const minimumZoom = map.getBoundsZoom(uttarakhandBounds, true);
       map.setMinZoom(minimumZoom);
@@ -131,7 +151,7 @@ function MapCamera({ center, focusZoom }: { center: [number, number]; focusZoom?
     return () => {
       map.off("resize", constrainMap);
     };
-  }, [center[0], center[1], focusZoom, map]);
+  }, [center[0], center[1], focusKey, focusZoom, map]);
   return null;
 }
 

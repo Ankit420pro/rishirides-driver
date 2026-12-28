@@ -11,6 +11,7 @@ export function DriverMap({
   searchPlace,
   ridePickup,
   rideDestination,
+  rideStatus,
   passengerLocation,
 }: {
   location: LocationObjectCoords | null;
@@ -18,14 +19,32 @@ export function DriverMap({
   searchPlace: { latitude: number; longitude: number; displayName: string } | null;
   ridePickup?: { latitude: number; longitude: number; label: string } | null;
   rideDestination?: { latitude: number; longitude: number; label: string } | null;
+  rideStatus?: string;
   passengerLocation?: { latitude: number; longitude: number } | null;
   preview?: boolean;
 }) {
-  const [region, setRegion] = useState(() => constrainRegion(initialRegion));
+  const rideTarget = rideStatus === "in_progress" ? rideDestination : ridePickup;
+  const activeRideRegion = ridePickup && rideTarget
+    ? regionForRidePoints([
+        location,
+        rideTarget,
+        passengerLocation ? { latitude: passengerLocation.latitude, longitude: passengerLocation.longitude } : null,
+      ]) ?? initialRegion
+    : initialRegion;
+  const [region, setRegion] = useState(() => constrainRegion(activeRideRegion));
 
   useEffect(() => {
-    setRegion(constrainRegion(initialRegion));
-  }, [initialRegion.latitude, initialRegion.longitude, initialRegion.latitudeDelta, initialRegion.longitudeDelta]);
+    setRegion(constrainRegion(activeRideRegion));
+  }, [
+    activeRideRegion.latitude,
+    activeRideRegion.longitude,
+    activeRideRegion.latitudeDelta,
+    activeRideRegion.longitudeDelta,
+    initialRegion.latitude,
+    initialRegion.longitude,
+    initialRegion.latitudeDelta,
+    initialRegion.longitudeDelta,
+  ]);
 
   function handleRegionChange(nextRegion: Region) {
     const constrainedRegion = constrainRegion(nextRegion);
@@ -79,6 +98,19 @@ export function DriverMap({
       ) : null}
     </MapView>
   );
+}
+
+function regionForRidePoints(points: Array<{ latitude: number; longitude: number } | LocationObjectCoords | null>) {
+  const locations = points.filter((point): point is { latitude: number; longitude: number } => point !== null);
+  if (locations.length < 2) return null;
+  const latitudes = locations.map((point) => point.latitude);
+  const longitudes = locations.map((point) => point.longitude);
+  return {
+    latitude: (Math.max(...latitudes) + Math.min(...latitudes)) / 2,
+    longitude: (Math.max(...longitudes) + Math.min(...longitudes)) / 2,
+    latitudeDelta: Math.max(0.012, (Math.max(...latitudes) - Math.min(...latitudes)) * 1.6),
+    longitudeDelta: Math.max(0.012, (Math.max(...longitudes) - Math.min(...longitudes)) * 1.6),
+  };
 }
 
 function constrainRegion(region: Region): Region {

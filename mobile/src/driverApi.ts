@@ -275,12 +275,13 @@ export async function connectRideUpdates(
 
   const connect = () => {
     if (closed) return;
-    socket = new WebSocket(socketUrl);
-    socket.onopen = () => {
+    const connectedSocket = new WebSocket(socketUrl);
+    socket = connectedSocket;
+    connectedSocket.onopen = () => {
       retryDelay = 1000;
-      socket?.send(JSON.stringify({ type: "authenticate", token }));
+      connectedSocket.send(JSON.stringify({ type: "authenticate", token }));
     };
-    socket.onmessage = (event) => {
+    connectedSocket.onmessage = (event) => {
       if (typeof event.data !== "string") return;
       let message: unknown;
       try {
@@ -293,16 +294,14 @@ export async function connectRideUpdates(
         onError(new Error("The realtime service sent an invalid ride update."));
         return;
       }
-      const connectedSocket = socket;
-      if (!connectedSocket) return;
       if (message.type === "authenticated") {
         connectedSocket.send(JSON.stringify({ type: "ride:location:subscribe" }));
       }
       onEvent(message, connectedSocket);
     };
-    socket.onerror = () => onError(new Error("Could not connect to realtime ride updates."));
-    socket.onclose = (event) => {
-      if (closed || event.code === 1008) return;
+    connectedSocket.onerror = () => onError(new Error("Could not connect to realtime ride updates."));
+    connectedSocket.onclose = (event) => {
+      if (closed || socket !== connectedSocket || event.code === 1008) return;
       retryTimer = setTimeout(connect, retryDelay);
       retryDelay = Math.min(retryDelay * 2, 15000);
     };
