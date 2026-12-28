@@ -176,6 +176,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [rides, setRides] = useState<Ride[]>([]);
   const [activeRides, setActiveRides] = useState<Ride[]>([]);
   const [location, setLocation] = useState<Location.LocationObjectCoords | null>(null);
+  const [passengerLocation, setPassengerLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locationSharingState, setLocationSharingState] = useState<LocationSharingState>("inactive");
   const [liveOffersConnected, setLiveOffersConnected] = useState(false);
   const [busyRide, setBusyRide] = useState("");
@@ -207,7 +208,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [mapPlace, setMapPlace] = useState<MapPlace>(preview ? "Rishikesh" : "Live");
   const approved = driver?.profileStatus === "approved";
   const online = preview ? previewOnline : driver?.availabilityStatus === "online";
-  const liveActiveRide = useMemo(() => activeRides.find((ride) => ["accepted", "driver_arriving", "in_progress"].includes(ride.status)), [activeRides]);
+  const liveActiveRide = useMemo(() => activeRides.find((ride) => ["accepted", "driver_arriving", "driver_arrived", "in_progress"].includes(ride.status)), [activeRides]);
   const activeRide = preview ? previewActiveRide : liveActiveRide;
   const matchingRides = rides.filter((ride) => !passedRideIds.includes(ride.id));
   const offeredRide = activeRide || !online || !approved || activeTab !== "home" ? null : matchingRides[0] ?? null;
@@ -291,6 +292,40 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       clearInterval(timer);
     };
   }, [actions.fetchActiveRides, driver?.uid, preview]);
+
+  useEffect(() => {
+    if (preview || !driver?.uid || !activeRide) {
+      setPassengerLocation(null);
+      return;
+    }
+    let active = true;
+    let disconnect = () => {};
+    void actions.connectRideUpdates(
+      activeRide.id,
+      (message) => {
+        if (message.type !== "ride:location:updated" || message.role !== "passenger") return;
+        const point = message.location;
+        if (typeof point !== "object" || point === null || Array.isArray(point)) return;
+        const { latitude, longitude } = point as { latitude?: unknown; longitude?: unknown };
+        if (typeof latitude === "number" && typeof longitude === "number"
+          && latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180) {
+          setPassengerLocation({ latitude, longitude });
+        }
+      },
+      (error) => {
+        if (active) setProblem(error.message);
+      },
+    ).then((close) => {
+      if (active) disconnect = close;
+      else close();
+    }).catch((error: unknown) => {
+      if (active) setProblem(error instanceof Error ? error.message : "Live ride location could not connect.");
+    });
+    return () => {
+      active = false;
+      disconnect();
+    };
+  }, [actions.connectRideUpdates, activeRide?.id, driver?.uid, preview]);
 
   useEffect(() => {
     if (preview) {
@@ -476,11 +511,31 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       if (status === "completed") setPreviewActiveRide(null);
       return;
     }
+    setBusyRide(rideId);
     try {
       await actions.updateRide(rideId, status);
       await refreshDriver();
     } catch (error) {
       Alert.alert("Ride status not updated", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      setBusyRide("");
+    }
+  }
+
+  async function openRideDirections(ride: Ride) {
+    const target = ride.status === "in_progress"
+      ? ride.destinationCoordinates
+        ? `${ride.destinationCoordinates.latitude},${ride.destinationCoordinates.longitude}`
+        : ride.destination
+      : ride.pickupCoordinates
+        ? `${ride.pickupCoordinates.latitude},${ride.pickupCoordinates.longitude}`
+        : ride.pickup;
+    const origin = location ? `&origin=${location.latitude},${location.longitude}` : "";
+    const url = `https://www.google.com/maps/dir/?api=1${origin}&destination=${encodeURIComponent(target)}&travelmode=driving`;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert("Navigation unavailable", "Could not open a maps app for this ride.");
     }
   }
 
@@ -599,7 +654,19 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   return (
     <SafeAreaView style={dashboardStyles.safe}>
       <View style={dashboardStyles.stage}>
-        <DriverMap location={displayedLocation} initialRegion={initialRegion} searchPlace={displayedSearchPlace} preview={preview} />
+        <DriverMap
+          location={displayedLocation}
+          initialRegion={initialRegion}
+          searchPlace={displayedSearchPlace}
+          ridePickup={activeRide?.pickupCoordinates
+            ? { ...activeRide.pickupCoordinates, label: activeRide.pickup }
+            : null}
+          rideDestination={activeRide?.destinationCoordinates
+            ? { ...activeRide.destinationCoordinates, label: activeRide.destination }
+            : null}
+          passengerLocation={passengerLocation}
+          preview={preview}
+        />
         <View style={[dashboardStyles.topBar, online ? dashboardStyles.onlineBar : dashboardStyles.offlineBar]}>
           <View style={dashboardStyles.topBarInner}>
             <View style={dashboardStyles.onlineHeading}>
@@ -765,9 +832,40 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                   <Text numberOfLines={2} style={dashboardStyles.routeAddress}>{activeRide.destination}</Text>
                 </View>
               </View>
+              {passengerLocation ? (
+                <Text style={dashboardStyles.panelHint}>
+                  Passenger location: {passengerLocation.latitude.toFixed(5)}, {passengerLocation.longitude.toFixed(5)}
+                </Text>
+              ) : null}
+              <Pressable style={dashboardStyles.historyLink} onPress={() => void openRideDirections(activeRide)}>
+                <Text style={dashboardStyles.historyLinkText}>
+                  {activeRide.status === "in_progress" ? "Navigate to destination" : "Navigate to pickup"}
+                </Text>
+                <MaterialCommunityIcons name="open-in-new" size={18} color={navy} />
+              </Pressable>
               <Pressable style={dashboardStyles.helpRow} onPress={() => Alert.alert("Ride support", "Contact support if you need help with this trip.")}><Text style={dashboardStyles.helpText}>Having an issue with this customer?</Text><MaterialCommunityIcons name="chevron-right" size={19} color={muted} /></Pressable>
-              <Pressable style={dashboardStyles.primaryAction} onPress={() => void updateRide(activeRide.id, activeRide.status === "accepted" ? "driver_arriving" : activeRide.status === "driver_arriving" ? "in_progress" : "completed")}>
-                <Text style={dashboardStyles.primaryActionText}>{activeRide.status === "accepted" ? "On my way" : activeRide.status === "driver_arriving" ? "Start ride" : "Complete ride"}</Text>
+              <Pressable
+                style={[dashboardStyles.primaryAction, busyRide === activeRide.id && { opacity: 0.6 }]}
+                disabled={busyRide === activeRide.id}
+                onPress={() => void updateRide(activeRide.id, activeRide.status === "accepted"
+                  ? "driver_arriving"
+                  : activeRide.status === "driver_arriving"
+                    ? "driver_arrived"
+                    : activeRide.status === "driver_arrived"
+                      ? "in_progress"
+                      : "completed")}
+              >
+                {busyRide === activeRide.id ? <ActivityIndicator color={white} /> : (
+                  <Text style={dashboardStyles.primaryActionText}>
+                    {activeRide.status === "accepted"
+                      ? "On my way"
+                      : activeRide.status === "driver_arriving"
+                        ? "I’ve arrived"
+                        : activeRide.status === "driver_arrived"
+                          ? "Pick Up Passenger / Start Ride"
+                          : "End Ride"}
+                  </Text>
+                )}
               </Pressable>
             </View>
           </View>

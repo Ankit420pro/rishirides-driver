@@ -41,6 +41,8 @@ def request_ride(
         "destination_coordinates": payload.destination_coordinates.model_dump() if payload.destination_coordinates else None,
         "passenger_count": payload.passenger_count,
         "luggage_count": payload.luggage_count,
+        "vehicle_type": payload.vehicle_type,
+        "payment_method": payload.payment_method,
         "ride_status": RideStatus.REQUESTED,
         "requested_at": now,
     }

@@ -31,12 +31,18 @@ type ApiDriver = {
 type ApiRide = {
   id: string;
   pickup_location: string;
+  pickup_coordinates?: { latitude: number; longitude: number } | null;
   destination: string;
+  destination_coordinates?: { latitude: number; longitude: number } | null;
   fare_estimate?: number | null;
   ride_status: string;
   driver_id?: string | null;
   passenger_name?: string | null;
+  passenger_count?: number;
+  payment_method?: string;
   requested_at?: string;
+  accepted_at?: string | null;
+  started_at?: string | null;
   completed_at?: string | null;
 };
 
@@ -89,6 +95,10 @@ function errorMessage(payload: unknown): string {
   return "The request could not be completed.";
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.body) headers["Content-Type"] = "application/json";
@@ -137,12 +147,18 @@ function toRide(value: ApiRide): Ride {
   return {
     id: value.id,
     pickup: value.pickup_location,
+    pickupCoordinates: value.pickup_coordinates,
     destination: value.destination,
+    destinationCoordinates: value.destination_coordinates,
     fare: value.fare_estimate ?? undefined,
     passengerName: value.passenger_name ?? undefined,
     status: value.ride_status,
     driverUid: value.driver_id ?? undefined,
+    passengerCount: value.passenger_count,
+    paymentType: value.payment_method,
     requestedAt: value.requested_at,
+    acceptedAt: value.accepted_at ?? undefined,
+    startedAt: value.started_at ?? undefined,
     completedAt: value.completed_at ?? undefined,
   };
 }
@@ -235,12 +251,69 @@ export async function connectDriverOffers(
     }
     if (typeof message !== "object" || message === null || !("type" in message)) return;
     if (message.type === "authenticated") onConnectionChange(true);
-    if (message.type === "ride_available") onRideAvailable();
+    if (message.type === "ride:request:new" || message.type === "ride_available") onRideAvailable();
   };
   socket.onerror = () => onConnectionChange(false);
   socket.onclose = () => onConnectionChange(false);
 
   return () => socket.close();
+}
+
+export async function connectRideUpdates(
+  rideId: string,
+  onEvent: (message: Record<string, unknown>, socket: WebSocket) => void,
+  onError: (error: Error) => void,
+): Promise<() => void> {
+  const token = await readToken();
+  if (!token) throw new Error("Sign in again to connect to the active ride.");
+
+  let socket: WebSocket | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 1000;
+  let closed = false;
+  const socketUrl = `${apiBaseUrl.replace(/^http/, "ws")}/ws/rides/${encodeURIComponent(rideId)}`;
+
+  const connect = () => {
+    if (closed) return;
+    socket = new WebSocket(socketUrl);
+    socket.onopen = () => {
+      retryDelay = 1000;
+      socket?.send(JSON.stringify({ type: "authenticate", token }));
+    };
+    socket.onmessage = (event) => {
+      if (typeof event.data !== "string") return;
+      let message: unknown;
+      try {
+        message = JSON.parse(event.data);
+      } catch {
+        onError(new Error("The realtime service sent an invalid ride update."));
+        return;
+      }
+      if (!isRecord(message) || typeof message.type !== "string") {
+        onError(new Error("The realtime service sent an invalid ride update."));
+        return;
+      }
+      const connectedSocket = socket;
+      if (!connectedSocket) return;
+      if (message.type === "authenticated") {
+        connectedSocket.send(JSON.stringify({ type: "ride:location:subscribe" }));
+      }
+      onEvent(message, connectedSocket);
+    };
+    socket.onerror = () => onError(new Error("Could not connect to realtime ride updates."));
+    socket.onclose = (event) => {
+      if (closed || event.code === 1008) return;
+      retryTimer = setTimeout(connect, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, 15000);
+    };
+  };
+
+  connect();
+  return () => {
+    closed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    socket?.close();
+  };
 }
 
 export async function setDriverAvailability(online: boolean): Promise<Driver> {

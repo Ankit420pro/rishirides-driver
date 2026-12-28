@@ -27,9 +27,11 @@ class RidePublic(BaseModel):
     pickup_coordinates: Coordinates | None = None
     destination_coordinates: Coordinates | None = None
     fare_estimate: float | None = None
+    final_fare: float | None = None
     ride_status: RideStatus
     requested_at: datetime
     accepted_at: datetime | None = None
+    started_at: datetime | None = None
     completed_at: datetime | None = None
     vehicle_type: str | None = None
     payment_method: str = "cash"

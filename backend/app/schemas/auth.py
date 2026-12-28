@@ -7,6 +7,8 @@ from app.models.driver import VehicleType
 
 def normalize_phone(value: str) -> str:
     normalized = re.sub(r"[\s().-]", "", value)
+    if re.fullmatch(r"[6-9]\d{9}", normalized):
+        normalized = f"+91{normalized}"
     if not re.fullmatch(r"\+[1-9]\d{7,14}", normalized):
         raise ValueError("Phone must be in international format, for example +14155552671")
     return normalized

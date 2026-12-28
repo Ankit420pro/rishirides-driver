@@ -24,6 +24,15 @@ def update_my_location(
     update_driver_location(database, driver, payload.latitude, payload.longitude)
 
 
+@router.post("/drivers/location", status_code=204)
+def update_location_compatible(
+    payload: Coordinates,
+    driver=Depends(require_driver),
+    database=Depends(get_database),
+):
+    update_driver_location(database, driver, payload.latitude, payload.longitude)
+
+
 @router.websocket("/ws/driver-offers")
 async def driver_offers(websocket: WebSocket):
     await websocket.accept()

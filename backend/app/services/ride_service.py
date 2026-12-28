@@ -12,7 +12,8 @@ from app.services.driver_service import ensure_driver_active, object_id_or_404, 
 def public_ride(ride: dict, include_passenger_details: bool = True) -> dict:
     result = {key: ride.get(key) for key in (
         "passenger_id", "driver_id", "pickup_location", "destination", "pickup_coordinates",
-        "destination_coordinates", "fare_estimate", "ride_status", "requested_at", "accepted_at", "completed_at",
+        "destination_coordinates", "fare_estimate", "final_fare", "ride_status", "requested_at", "accepted_at",
+        "started_at", "completed_at",
         "vehicle_type", "payment_method",
     )}
     result["id"] = str(ride["_id"])
@@ -29,6 +30,8 @@ def public_ride(ride: dict, include_passenger_details: bool = True) -> dict:
     for key in ("passenger_id", "driver_id"):
         if result.get(key) is not None:
             result[key] = str(result[key])
+    if not result.get("payment_method"):
+        result["payment_method"] = "cash"
     for key in ("pickup_coordinates", "destination_coordinates"):
         value = result.get(key)
         if value and "lat" in value and "latitude" not in value:
@@ -85,6 +88,7 @@ def update_ride_status(database, driver: dict, ride_id: str, next_status: RideSt
     update = {"ride_status": next_status}
     if next_status == RideStatus.COMPLETED:
         update["completed_at"] = now
+        update["final_fare"] = ride.get("fare_estimate")
     updated = database.rides.find_one_and_update(
         {"_id": ride_object_id, "driver_id": driver["_id"], "ride_status": current},
         {"$set": update},

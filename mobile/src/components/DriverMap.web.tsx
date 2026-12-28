@@ -12,10 +12,21 @@ const uttarakhandBounds: LatLngBoundsExpression = [
   [UTTARAKHAND_BOUNDS.north, UTTARAKHAND_BOUNDS.east],
 ];
 
-export function DriverMap({ location, initialRegion, searchPlace, preview = false }: {
+export function DriverMap({
+  location,
+  initialRegion,
+  searchPlace,
+  ridePickup,
+  rideDestination,
+  passengerLocation,
+  preview = false,
+}: {
   location: LocationObjectCoords | null;
   initialRegion: Region;
   searchPlace: { latitude: number; longitude: number; displayName: string } | null;
+  ridePickup?: { latitude: number; longitude: number; label: string } | null;
+  rideDestination?: { latitude: number; longitude: number; label: string } | null;
+  passengerLocation?: { latitude: number; longitude: number } | null;
   preview?: boolean;
 }) {
   const [stylesheetStatus, setStylesheetStatus] = useState<"loading" | "loaded" | "error">("loading");
@@ -73,6 +84,33 @@ export function DriverMap({ location, initialRegion, searchPlace, preview = fals
           pathOptions={{ color: "#FFFFFF", weight: 3, fillColor: "#D9534F", fillOpacity: 1 }}
         >
           <Tooltip direction="top">{searchPlace.displayName}</Tooltip>
+        </CircleMarker>
+      ) : null}
+      {ridePickup ? (
+        <CircleMarker
+          center={[ridePickup.latitude, ridePickup.longitude]}
+          radius={9}
+          pathOptions={{ color: "#FFFFFF", weight: 3, fillColor: "#257953", fillOpacity: 1 }}
+        >
+          <Tooltip direction="top">Pickup: {ridePickup.label}</Tooltip>
+        </CircleMarker>
+      ) : null}
+      {rideDestination ? (
+        <CircleMarker
+          center={[rideDestination.latitude, rideDestination.longitude]}
+          radius={9}
+          pathOptions={{ color: "#FFFFFF", weight: 3, fillColor: "#D9534F", fillOpacity: 1 }}
+        >
+          <Tooltip direction="top">Destination: {rideDestination.label}</Tooltip>
+        </CircleMarker>
+      ) : null}
+      {passengerLocation ? (
+        <CircleMarker
+          center={[passengerLocation.latitude, passengerLocation.longitude]}
+          radius={10}
+          pathOptions={{ color: "#FFFFFF", weight: 3, fillColor: "#E7A80B", fillOpacity: 1 }}
+        >
+          <Tooltip direction="top">Passenger location</Tooltip>
         </CircleMarker>
       ) : null}
     </MapContainer>

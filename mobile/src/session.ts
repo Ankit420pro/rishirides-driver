@@ -7,6 +7,7 @@ import {
   fetchDriverStats,
   fetchDriverEarnings,
   connectDriverOffers,
+  connectRideUpdates,
   loadDriver,
   loginDriver,
   logoutDriver,
@@ -38,7 +39,9 @@ export type Driver = {
 export type Ride = {
   id: string;
   pickup: string;
+  pickupCoordinates?: { latitude: number; longitude: number } | null;
   destination: string;
+  destinationCoordinates?: { latitude: number; longitude: number } | null;
   fare?: number;
   estimatedMinutes?: number;
   distanceKm?: number;
@@ -47,7 +50,10 @@ export type Ride = {
   passengerName?: string;
   status: string;
   driverUid?: string;
+  passengerCount?: number;
   requestedAt?: string;
+  acceptedAt?: string;
+  startedAt?: string;
   completedAt?: string;
 };
 
@@ -92,6 +98,7 @@ export function useSession() {
     fetchStats: fetchDriverStats,
     fetchEarnings: fetchDriverEarnings,
     connectDriverOffers,
+    connectRideUpdates,
     updateLocation: updateDriverLocation,
     setAvailability: setDriverAvailability,
     acceptRide,

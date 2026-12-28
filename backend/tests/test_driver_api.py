@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from bson import ObjectId
 from fastapi.testclient import TestClient
 
-from app.core.security import create_access_token
+from app.core.security import create_access_token, hash_password
 from app.main import create_app
 from app.services.dispatch_service import available_ride_query, nearby_driver_ids
 
@@ -60,6 +60,37 @@ def test_driver_login_and_invalid_credentials(api, make_driver):
     assert api.post("/api/auth/driver/login", json={"phone": "+14155550100", "password": "wrong-password"}).status_code == 401
 
 
+def test_ten_digit_indian_phone_normalizes_for_dual_role_login(api, database):
+    now = datetime.now(timezone.utc)
+    password_hash = hash_password("shared-test-password")
+    database.passengers.insert_one({
+        "full_name": "RishiRide User",
+        "phone": "+919410735129",
+        "password_hash": password_hash,
+        "created_at": now,
+        "updated_at": now,
+    })
+    database.drivers.insert_one({
+        "full_name": "RishiRide Driver",
+        "phone": "+919410735129",
+        "password_hash": password_hash,
+        "vehicle_type": "car",
+        "vehicle_number": "DUAL0001",
+        "driving_license_number": "DLDUAL0001",
+        "profile_status": "approved",
+        "availability_status": "offline",
+        "is_verified": True,
+        "is_suspended": False,
+        "created_at": now,
+        "updated_at": now,
+    })
+    payload = {"phone": "9410735129", "password": "shared-test-password"}
+    passenger = api.post("/api/auth/passenger/login", json=payload)
+    driver = api.post("/api/auth/driver/login", json=payload)
+    assert passenger.status_code == 200
+    assert driver.status_code == 200
+
+
 def test_signup_requires_valid_single_use_otp(api, database, mock_whatsapp):
     api.post("/api/auth/driver/signup/otp", json={"phone": "+14155550101"})
     invalid = api.post("/api/auth/driver/signup", json=signup_payload(otp="000000"))
@@ -96,7 +127,7 @@ def test_passenger_can_request_ride_and_driver_gets_contact_after_acceptance(api
     assert stored_passenger["last_login_at"] is not None
     passenger_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
     assert api.get("/api/auth/me", headers=passenger_headers).json()["full_name"] == "Asha Rao"
-    requested = api.post("/api/passengers/me/rides", headers=passenger_headers, json={
+    requested = api.post("/api/rides", headers=passenger_headers, json={
         "pickup_location": "  Central Station ",
         "destination": "Airport",
         "pickup_coordinates": {"latitude": 12.97, "longitude": 77.59},
@@ -108,10 +139,10 @@ def test_passenger_can_request_ride_and_driver_gets_contact_after_acceptance(api
     assert requested.json()["pickup_location"] == "Central Station"
     assert requested.json()["passenger_count"] == 3
     assert requested.json()["luggage_count"] == 2
-    assert api.post("/api/passengers/me/rides", headers=passenger_headers, json={
+    assert api.post("/api/rides", headers=passenger_headers, json={
         "pickup_location": "Station", "destination": "Airport",
     }).status_code == 409
-    assert api.get("/api/passengers/me/rides", headers=passenger_headers).json()[0]["destination"] == "Airport"
+    assert api.get("/api/rides/mine", headers=passenger_headers).json()[0]["destination"] == "Airport"
 
     make_driver()
     driver_headers = {"Authorization": f"Bearer {driver_token(api)}"}
@@ -143,6 +174,28 @@ def test_passenger_can_request_ride_and_driver_gets_contact_after_acceptance(api
     assert accepted.json()["passenger_name"] == "Asha Rao"
     assert accepted.json()["passenger_phone"] == "+14155550111"
     assert accepted.json()["destination_coordinates"] == {"latitude": 13.2, "longitude": 77.7}
+
+
+def test_start_and_completion_compatibility_endpoints(api, database, make_driver):
+    make_driver()
+    headers = {"Authorization": f"Bearer {driver_token(api)}"}
+    assert api.patch("/api/drivers/me/availability", json={"availability_status": "online"}, headers=headers).status_code == 200
+    ride_id = database.rides.insert_one({
+        "driver_id": database.drivers.find_one({"phone": "+14155550100"})["_id"],
+        "pickup_location": "Central Station",
+        "destination": "Airport",
+        "fare_estimate": 350,
+        "ride_status": "accepted",
+        "requested_at": datetime.now(timezone.utc),
+    }).inserted_id
+    started = api.post(f"/api/rides/{ride_id}/start", headers=headers)
+    assert started.status_code == 200
+    assert started.json()["ride_status"] == "in_progress"
+    assert started.json()["started_at"] is not None
+    completed = api.post(f"/api/rides/{ride_id}/complete", headers=headers)
+    assert completed.status_code == 200
+    assert completed.json()["ride_status"] == "completed"
+    assert completed.json()["final_fare"] == 350
 
 
 def test_passenger_endpoints_require_passenger_role(api, make_driver):

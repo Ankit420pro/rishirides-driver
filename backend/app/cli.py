@@ -26,9 +26,63 @@ def create_admin() -> None:
     print("Admin account created.")
 
 
+def create_dual_account() -> None:
+    phone = input("Login phone (10-digit Indian number or E.164): ").strip()
+    password = getpass("Shared password (12+ characters): ")
+    confirmation = getpass("Confirm password: ")
+    if len(password) < 12 or password != confirmation:
+        raise SystemExit("Passwords must match and contain at least 12 characters")
+
+    normalized = phone
+    if normalized.isdigit() and len(normalized) == 10 and normalized[0] in "6789":
+        normalized = f"+91{normalized}"
+    if not normalized.startswith("+") or len(normalized) < 9:
+        raise SystemExit("Enter a valid phone number")
+
+    client, database = connect_database()
+    try:
+        now = utc_now()
+        password_hash = hash_password(password)
+        database.passengers.update_one(
+            {"phone": normalized},
+            {"$set": {
+                "full_name": "RishiRide User",
+                "phone": normalized,
+                "password_hash": password_hash,
+                "updated_at": now,
+            }, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
+        database.drivers.update_one(
+            {"phone": normalized},
+            {"$set": {
+                "full_name": "RishiRide Driver",
+                "phone": normalized,
+                "password_hash": password_hash,
+                "vehicle_type": "car",
+                "vehicle_number": "DUAL0001",
+                "vehicle_model": "Dual Role",
+                "vehicle_colour": "Not specified",
+                "driving_license_number": "DLDUAL0001",
+                "profile_image_url": None,
+                "profile_status": "approved",
+                "availability_status": "offline",
+                "is_verified": True,
+                "is_suspended": False,
+                "updated_at": now,
+            }, "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
+    finally:
+        client.close()
+    print("Passenger and driver accounts are ready with the same login credentials.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="RishiRide administration tools")
-    parser.add_argument("command", choices=["create-admin"])
+    parser.add_argument("command", choices=["create-admin", "create-dual-account"])
     command = parser.parse_args().command
     if command == "create-admin":
         create_admin()
+    elif command == "create-dual-account":
+        create_dual_account()

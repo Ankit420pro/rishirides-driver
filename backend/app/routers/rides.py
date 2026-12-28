@@ -61,10 +61,64 @@ async def request_ride(
     return public_ride(ride)
 
 
+@router.post("/request", response_model=RidePublic, status_code=201)
+async def request_ride_compatible(
+    payload: PassengerRideRequest,
+    background_tasks: BackgroundTasks,
+    passenger=Depends(require_passenger),
+    database=Depends(get_database),
+):
+    ride = create_passenger_ride(database, passenger, payload)
+    drivers = nearby_driver_ids(database, ride["pickup_geo"])
+    background_tasks.add_task(driver_offer_connections.notify_available, drivers)
+    return public_ride(ride)
+
+
 @router.get("/mine", response_model=list[RidePublic])
 def my_rides(passenger=Depends(require_passenger), database=Depends(get_database)):
     rides = database.rides.find({"passenger_id": passenger["_id"]}).sort("requested_at", -1).limit(100)
     return [public_ride(ride) for ride in rides]
+
+
+@router.get("/passenger/history", response_model=list[RidePublic])
+def passenger_history(passenger=Depends(require_passenger), database=Depends(get_database)):
+    rides = database.rides.find({
+        "passenger_id": passenger["_id"],
+        "ride_status": {"$in": [RideStatus.COMPLETED, RideStatus.CANCELLED]},
+    }).sort("requested_at", -1).limit(100)
+    return [public_ride(ride) for ride in rides]
+
+
+@router.get("/driver/history", response_model=list[RidePublic])
+def driver_history(driver=Depends(require_driver), database=Depends(get_database)):
+    rides = database.rides.find({
+        "driver_id": driver["_id"],
+        "ride_status": {"$in": [RideStatus.COMPLETED, RideStatus.CANCELLED]},
+    }).sort("requested_at", -1).limit(100)
+    return [public_ride(ride) for ride in rides]
+
+
+@router.get("/available", response_model=list[RidePublic])
+def available_rides(
+    limit: int = Query(default=50, ge=1, le=100),
+    driver=Depends(require_driver), database=Depends(get_database),
+):
+    ensure_driver_active(driver)
+    if driver["availability_status"] != AvailabilityStatus.ONLINE:
+        return []
+    query = available_ride_query(driver)
+    if query is None:
+        return []
+    rows = database.rides.find(query).limit(limit)
+    return [public_ride(row, include_passenger_details=False) for row in rows]
+
+
+@router.get("/driver/available", response_model=list[RidePublic])
+def available_rides_compatible(
+    limit: int = Query(default=50, ge=1, le=100),
+    driver=Depends(require_driver), database=Depends(get_database),
+):
+    return available_rides(limit=limit, driver=driver, database=database)
 
 
 @router.get("/{ride_id}", response_model=RidePublic)
@@ -121,8 +175,33 @@ def cancel_ride(ride_id: str, actor=Depends(require_passenger), database=Depends
 
 @router.post("/{ride_id}/complete", response_model=RidePublic)
 def complete_ride(ride_id: str, driver=Depends(require_driver), database=Depends(get_database)):
+    ride_object_id = object_id_or_404(ride_id)
+    existing = database.rides.find_one({"_id": ride_object_id, "driver_id": driver["_id"]})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Ride not found")
+    if existing["ride_status"] == RideStatus.COMPLETED:
+        return public_ride(existing)
     return public_ride(update_ride_status(database, driver, ride_id, RideStatus.COMPLETED))
 
+
+@router.post("/{ride_id}/start", response_model=RidePublic)
+def start_ride(ride_id: str, driver=Depends(require_driver), database=Depends(get_database)):
+    ride_object_id = object_id_or_404(ride_id)
+    ride = database.rides.find_one({"_id": ride_object_id, "driver_id": driver["_id"]})
+    if not ride:
+        raise HTTPException(status_code=404, detail="Ride not found")
+    current = RideStatus(ride["ride_status"])
+    if current not in {RideStatus.ACCEPTED, RideStatus.DRIVER_ARRIVING}:
+        raise HTTPException(status_code=409, detail=f"Ride cannot be started from {current}")
+    now = utc_now()
+    updated = database.rides.find_one_and_update(
+        {"_id": ride_object_id, "driver_id": driver["_id"], "ride_status": current},
+        {"$set": {"ride_status": RideStatus.IN_PROGRESS, "started_at": now}},
+        return_document=True,
+    )
+    if not updated:
+        raise HTTPException(status_code=409, detail="Ride state changed; reload and try again")
+    return public_ride(updated)
 
 @router.get("/{ride_id}/driver")
 def ride_driver(ride_id: str, passenger=Depends(require_passenger), database=Depends(get_database)):
@@ -177,21 +256,6 @@ def ride_route(ride_id: str, actor=Depends(require_passenger), database=Depends(
             "coordinates": ride.get("destination_coordinates"),
         },
     }
-
-
-@router.get("/available", response_model=list[RidePublic])
-def available_rides(
-    limit: int = Query(default=50, ge=1, le=100),
-    driver=Depends(require_driver), database=Depends(get_database),
-):
-    ensure_driver_active(driver)
-    if driver["availability_status"] != AvailabilityStatus.ONLINE:
-        return []
-    query = available_ride_query(driver)
-    if query is None:
-        return []
-    rows = database.rides.find(query).limit(limit)
-    return [public_ride(row, include_passenger_details=False) for row in rows]
 
 
 @router.post("/{ride_id}/accept", response_model=RidePublic)

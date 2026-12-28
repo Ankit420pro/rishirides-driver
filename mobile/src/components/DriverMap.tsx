@@ -5,10 +5,20 @@ import type { LocationObjectCoords } from "expo-location";
 import { UTTARAKHAND_BOUNDS } from "../constants/uttarakhand";
 import { styles } from "../styles";
 
-export function DriverMap({ location, initialRegion, searchPlace }: {
+export function DriverMap({
+  location,
+  initialRegion,
+  searchPlace,
+  ridePickup,
+  rideDestination,
+  passengerLocation,
+}: {
   location: LocationObjectCoords | null;
   initialRegion: Region;
   searchPlace: { latitude: number; longitude: number; displayName: string } | null;
+  ridePickup?: { latitude: number; longitude: number; label: string } | null;
+  rideDestination?: { latitude: number; longitude: number; label: string } | null;
+  passengerLocation?: { latitude: number; longitude: number } | null;
   preview?: boolean;
 }) {
   const [region, setRegion] = useState(() => constrainRegion(initialRegion));
@@ -39,6 +49,27 @@ export function DriverMap({ location, initialRegion, searchPlace }: {
         shouldReplaceMapContent={Platform.OS === "ios"}
       />
       {location ? <Marker coordinate={{ latitude: location.latitude, longitude: location.longitude }} title="Your location" /> : null}
+      {ridePickup ? (
+        <Marker
+          coordinate={{ latitude: ridePickup.latitude, longitude: ridePickup.longitude }}
+          title={`Pickup: ${ridePickup.label}`}
+          pinColor="#257953"
+        />
+      ) : null}
+      {rideDestination ? (
+        <Marker
+          coordinate={{ latitude: rideDestination.latitude, longitude: rideDestination.longitude }}
+          title={`Destination: ${rideDestination.label}`}
+          pinColor="#D9534F"
+        />
+      ) : null}
+      {passengerLocation ? (
+        <Marker
+          coordinate={{ latitude: passengerLocation.latitude, longitude: passengerLocation.longitude }}
+          title="Passenger location"
+          pinColor="#E7A80B"
+        />
+      ) : null}
       {searchPlace ? (
         <Marker
           coordinate={{ latitude: searchPlace.latitude, longitude: searchPlace.longitude }}
