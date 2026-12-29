@@ -1,9 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
-import type { Driver, Ride } from "./session";
+import type { Driver, Ride, RideStatus } from "./session";
 
 const tokenKey = "rishi-driver-api-token";
+const refreshTokenKey = "rishi-driver-api-refresh-token";
 const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 const configuredApiBase = configuredApiUrl
   ? configuredApiUrl.replace(/\/+$/, "")
@@ -34,8 +35,9 @@ type ApiRide = {
   pickup_coordinates?: { latitude: number; longitude: number } | null;
   destination: string;
   destination_coordinates?: { latitude: number; longitude: number } | null;
-  fare_estimate?: number | null;
-  ride_status: string;
+  pickup_distance_km?: number | null;
+  pickup_eta_minutes?: number | null;
+  ride_status: RideStatus;
   driver_id?: string | null;
   passenger_name?: string | null;
   passenger_count?: number;
@@ -46,24 +48,16 @@ type ApiRide = {
   completed_at?: string | null;
 };
 
-type TokenResponse = { access_token: string };
+type TokenResponse = { access_token: string; refresh_token: string };
 type DriverStats = {
   completed_rides: number;
   cancelled_rides: number;
   today_completed_rides: number;
-  today_fare_estimate: number;
-};
-
-type DriverEarnings = {
-  total_earnings: number;
-  today_earnings: number;
-  weekly_earnings: number;
-  monthly_earnings: number;
-  completed_rides: number;
-  currency: string;
 };
 
 let cachedToken: string | null | undefined;
+let cachedRefreshToken: string | null | undefined;
+let refreshInFlight: Promise<boolean> | null = null;
 
 async function readToken(): Promise<string | null> {
   if (cachedToken !== undefined) return cachedToken;
@@ -73,16 +67,30 @@ async function readToken(): Promise<string | null> {
   return cachedToken;
 }
 
-export async function storeDriverToken(token: string | null): Promise<void> {
+async function readRefreshToken(): Promise<string | null> {
+  if (cachedRefreshToken !== undefined) return cachedRefreshToken;
+  cachedRefreshToken = Platform.OS === "web"
+    ? await AsyncStorage.getItem(refreshTokenKey)
+    : await SecureStore.getItemAsync(refreshTokenKey);
+  return cachedRefreshToken;
+}
+
+export async function storeDriverToken(token: string | null, refreshToken?: string | null): Promise<void> {
   cachedToken = token;
   if (Platform.OS === "web") {
     if (token) await AsyncStorage.setItem(tokenKey, token);
     else await AsyncStorage.removeItem(tokenKey);
+    if (token && refreshToken) await AsyncStorage.setItem(refreshTokenKey, refreshToken);
+    else await AsyncStorage.removeItem(refreshTokenKey);
   } else if (token) {
     await SecureStore.setItemAsync(tokenKey, token);
+    if (refreshToken) await SecureStore.setItemAsync(refreshTokenKey, refreshToken);
+    else await SecureStore.deleteItemAsync(refreshTokenKey);
   } else {
     await SecureStore.deleteItemAsync(tokenKey);
+    await SecureStore.deleteItemAsync(refreshTokenKey);
   }
+  cachedRefreshToken = token ? refreshToken ?? null : null;
 }
 
 function errorMessage(payload: unknown): string {
@@ -99,7 +107,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<T> {
+async function performRefreshDriverToken(): Promise<boolean> {
+  const refreshToken = await readRefreshToken();
+  if (!refreshToken) return false;
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/auth/refresh-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+  } catch {
+    throw new Error("Could not refresh the driver session. Check the shared API connection and try again.");
+  }
+  const tokens = response.ok ? await response.json() as TokenResponse : null;
+  if (!tokens?.access_token || !tokens.refresh_token) {
+    await storeDriverToken(null);
+    return false;
+  }
+  await storeDriverToken(tokens.access_token, tokens.refresh_token);
+  return true;
+}
+
+async function refreshDriverToken(): Promise<boolean> {
+  if (!refreshInFlight) refreshInFlight = performRefreshDriverToken();
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
+  }
+}
+
+async function apiRequest<T>(
+  path: string,
+  options: ApiOptions = {},
+  retryAfterRefresh = true,
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.body) headers["Content-Type"] = "application/json";
   if (options.authenticated !== false) {
@@ -120,7 +163,12 @@ async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<T>
   }
   const payload = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401) await storeDriverToken(null);
+    if (response.status === 401 && options.authenticated !== false) {
+      if (retryAfterRefresh && await refreshDriverToken()) {
+        return apiRequest<T>(path, options, false);
+      }
+      await storeDriverToken(null);
+    }
     throw new Error(errorMessage(payload));
   }
   return payload as T;
@@ -150,7 +198,8 @@ function toRide(value: ApiRide): Ride {
     pickupCoordinates: value.pickup_coordinates,
     destination: value.destination,
     destinationCoordinates: value.destination_coordinates,
-    fare: value.fare_estimate ?? undefined,
+    distanceKm: value.pickup_distance_km ?? undefined,
+    estimatedMinutes: value.pickup_eta_minutes ?? undefined,
     passengerName: value.passenger_name ?? undefined,
     status: value.ride_status,
     driverUid: value.driver_id ?? undefined,
@@ -169,7 +218,7 @@ export async function loginDriver(phone: string, password: string): Promise<Driv
     body: { phone, password },
     authenticated: false,
   });
-  await storeDriverToken(token.access_token);
+  await storeDriverToken(token.access_token, token.refresh_token);
   try {
     return toDriver(await apiRequest<ApiDriver>("drivers/me"));
   } catch (error) {
@@ -206,10 +255,6 @@ export async function fetchDriverStats(): Promise<DriverStats> {
   return apiRequest<DriverStats>("drivers/me/stats");
 }
 
-export async function fetchDriverEarnings(): Promise<DriverEarnings> {
-  return apiRequest<DriverEarnings>("drivers/me/earnings");
-}
-
 export async function updateDriverProfile(changes: {
   full_name?: string;
   email?: string;
@@ -226,8 +271,8 @@ export async function updateDriverProfile(changes: {
 }
 
 export async function updateDriverLocation(latitude: number, longitude: number): Promise<void> {
-  await apiRequest<null>("drivers/me/location", {
-    method: "PATCH",
+  await apiRequest<null>("drivers/location", {
+    method: "POST",
     body: { latitude, longitude },
   });
 }
@@ -333,10 +378,15 @@ export async function rejectRide(rideId: string): Promise<void> {
 }
 
 export async function updateRideStatus(rideId: string, status: string): Promise<Ride> {
-  const value = await apiRequest<ApiRide>(`rides/${encodeURIComponent(rideId)}/status`, {
-    method: "PATCH",
-    body: { ride_status: status },
-  });
+  const url = `rides/${encodeURIComponent(rideId)}`;
+  const value = status === "in_progress" || status === "completed"
+    ? await apiRequest<ApiRide>(`${url}/${status === "in_progress" ? "start" : "complete"}`, {
+        method: "POST",
+      })
+    : await apiRequest<ApiRide>(`${url}/status`, {
+        method: "PATCH",
+        body: { ride_status: status },
+      });
   return toRide(value);
 }
 

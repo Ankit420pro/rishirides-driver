@@ -5,7 +5,6 @@ import {
   fetchAvailableRides,
   fetchRideHistory,
   fetchDriverStats,
-  fetchDriverEarnings,
   connectDriverOffers,
   connectRideUpdates,
   loadDriver,
@@ -36,19 +35,26 @@ export type Driver = {
   completedRides: number;
 };
 
+export type RideStatus =
+  | "searching"
+  | "accepted"
+  | "in_progress"
+  | "completed"
+  | "cancelled"
+  | "no_driver_found";
+
 export type Ride = {
   id: string;
   pickup: string;
   pickupCoordinates?: { latitude: number; longitude: number } | null;
   destination: string;
   destinationCoordinates?: { latitude: number; longitude: number } | null;
-  fare?: number;
   estimatedMinutes?: number;
   distanceKm?: number;
   paymentType?: string;
   passengerRating?: number;
   passengerName?: string;
-  status: string;
+  status: RideStatus;
   driverUid?: string;
   passengerCount?: number;
   requestedAt?: string;
@@ -96,7 +102,6 @@ export function useSession() {
     fetchActiveRides,
     fetchRideHistory,
     fetchStats: fetchDriverStats,
-    fetchEarnings: fetchDriverEarnings,
     connectDriverOffers,
     connectRideUpdates,
     updateLocation: updateDriverLocation,

@@ -1,11 +1,11 @@
 # Rishiides Driver (Expo)
 
-The Expo driver app uses the FastAPI backend in `backend/` for driver login, availability, ride requests, ride status, trip history, and driver stats. Today's fare total is an estimate based on completed ride fare estimates in India local time; it is not a payout, wallet balance, or net earnings figure. Passenger ride requests are stored in MongoDB, so the app polls the authenticated driver endpoints rather than listening to Firestore.
+For shared passenger/driver rides, this Expo app connects to the FastAPI backend in `Ankit3213/Rishi-Rdies/rishirides-backend`. Do not point it at this repository's separate `backend/` for the shared ride flow: that backend has a different user/ride store. Both apps must use accounts, bearer access/refresh tokens, and ride IDs from the shared backend.
 
 ## Run locally
 
-1. Start MongoDB and the FastAPI server from the repository's `backend/` setup instructions.
-2. Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL` to the backend origin. The provided example uses `http://192.168.0.101:8000`; use `http://10.0.2.2:8000` for an Android emulator.
+1. Start MongoDB and the FastAPI server from the passenger/backend repository.
+2. Copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL` to that backend origin. Use `http://10.0.2.2:8000` for an Android emulator and the computer's LAN IP for a physical device. Do not include `/api`; the app adds it.
 3. Install packages and start Expo:
 
 	```sh
@@ -13,15 +13,16 @@ The Expo driver app uses the FastAPI backend in `backend/` for driver login, ava
 	npm start
 	```
 
-Drivers sign in with the phone number and password registered in the backend. Tokens are stored in SecureStore on native devices and local app storage on web. A driver profile must already exist in MongoDB and be approved before ride offers can be received.
+Drivers sign in with the phone number and password registered in the shared backend. Access and rotating refresh tokens are stored in SecureStore on native devices and local app storage on web. The driver profile must exist in the shared backend and be approved before ride offers can be received.
 
 ## Ride flow
 
-- Available offers poll `GET /api/rides/available` every five seconds while the driver is approved and online.
-- Accepting, status changes, availability, active rides, and completed counts use the authenticated FastAPI driver endpoints.
-- The dashboard shows completed/cancelled trip counts and today's completed-fare estimate. Trip history shows completed and cancelled rides; the fare amounts are estimates, not payout records.
-- While online or on an active ride, location is sent to FastAPI and stored as a GeoJSON point for 3 km nearby matching; locations older than 60 seconds are excluded, and the point is cleared when the driver goes offline. Location is not sent to support.
-- Connected foreground drivers receive authenticated WebSocket offer signals. Five-second polling remains the fallback; background push notifications are not configured.
+- The canonical ride states are `searching`, `accepted`, `in_progress`, `completed`, `cancelled`, and `no_driver_found`. Offers include pickup/destination plus approximate straight-line pickup distance and ETA.
+- Available offers poll `GET /api/rides/available`; connected drivers also receive authenticated WebSocket offer signals. Polling remains the fallback.
+- `POST /api/rides/{ride_id}/accept` only assigns the ride. The assigned driver starts it with `POST /api/rides/{ride_id}/start` from the explicit **Pick Up Passenger / Start Ride** action, then ends it with `POST /api/rides/{ride_id}/complete`.
+- While online or on an active ride, location is sent to the shared backend. During a ride it is relayed over the authenticated `/api/ws/rides/{ride_id}` channel. Only the assigned driver and passenger can read/publish ride locations; the passenger app controls whether its own location is shared.
+- Unaccepted rides time out after five minutes by default. Search radius expands from 2 km to 10 km during `RIDE_REQUEST_TIMEOUT_SECONDS` (configurable in the backend); if nobody accepts, the status becomes `no_driver_found`.
+- Fares and earnings are intentionally unavailable until official pricing rules are supplied. Trip history contains ride state and route only.
 - Safety status shows driver approval and on-device map location availability. Emergency calling and in-app support are not connected.
 - The web map uses OpenStreetMap tiles via Leaflet; native maps use the same OSM tile source through `react-native-maps`. Attribution is displayed in-app.
 - The driver map is constrained to Uttarakhand's rectangular geographic extent (not a state-shaped mask). Place search uses Photon/OpenStreetMap for typo-tolerant place lookup, with category shortcuts for schools, hospitals, restaurants, cafes, historical sites and police. Results are filtered to Uttarakhand; selecting one recenters the map and marks it. Use the existing OpenStreetMap attribution and keep public Photon searches occasional.
@@ -30,11 +31,13 @@ Drivers sign in with the phone number and password registered in the backend. To
 
 ## Registration
 
-Driver registration uses the persistent WhatsApp verification flow. It requests a code from `POST /api/auth/driver/signup/otp`, then submits the verified phone, password, license, and vehicle details to `POST /api/auth/driver/signup`. The backend stores the driver with `profile_status: pending`; the new account can sign in by phone and password while it waits for admin approval. WhatsApp delivery requires a configured Meta WhatsApp Cloud API access token, phone number ID, and approved authentication template in `backend/.env`. Without those provider settings, the API returns `503 WhatsApp OTP is not configured on the server`; it does not pretend to send a code or create an unverified account.
+Registration calls the shared backend's `POST /api/auth/driver/signup/otp` and `/api/auth/driver/signup` endpoints. The shared backend must be configured for a real verification provider in production; development OTP simulator mode is not suitable for deployment. New driver profiles remain pending until approved.
 
 If the app reports that the server cannot be reached, start the FastAPI server and check `EXPO_PUBLIC_API_URL`. It must point to a reachable backend host; use the computer's LAN IP for a physical device, not `localhost`. The client appends `/api` if it is omitted.
 
-Set `EXPO_PUBLIC_API_URL` in the app's local `.env` to the backend origin without `/api`. Physical phone: `http://192.168.0.101:8000`; Android emulator: `http://10.0.2.2:8000`; iOS simulator or web: `http://localhost:8000`. The API client appends `/api`.
+Set `EXPO_PUBLIC_API_URL` in the app's local `.env` to the shared backend origin without `/api`. Physical phone: `http://<computer-LAN-IP>:8000`; Android emulator: `http://10.0.2.2:8000`; iOS simulator or web: `http://localhost:8000`.
+
+Set `EXPO_PUBLIC_GOOGLE_MAPS_API_KEY` before building if using native Google Maps. Because `app.config.ts` injects this key into native configuration, changing it requires a new native build (`npx expo run:android` or an EAS build); restarting Metro alone does not update an installed binary. The current map also uses OpenStreetMap tiles.
 
 ## Legacy Firebase project
 

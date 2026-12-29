@@ -4,7 +4,7 @@ import * as Location from "expo-location";
 import { Redirect, useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useSession, type Driver, type Ride } from "../src/session";
+import { useSession, type Driver, type Ride, type RideStatus } from "../src/session";
 import { DriverMap } from "../src/components/DriverMap";
 import { UTTARAKHAND_BBOX, UTTARAKHAND_BOUNDS } from "../src/constants/uttarakhand";
 import { styles } from "../src/styles";
@@ -152,15 +152,15 @@ const previewDriver: Driver = {
 };
 
 const previewRides: Ride[] = [
-  { id: "sample-ride-rishikesh", pickup: "Triveni Ghat, Rishikesh", destination: "Ram Jhula, Rishikesh", fare: 180, status: "requested", estimatedMinutes: 12, distanceKm: 4.5, paymentType: "Cash", passengerRating: 4.5 },
-  { id: "sample-ride-dehradun", pickup: "Clock Tower, Dehradun", destination: "ISBT Dehradun", fare: 240, status: "requested", estimatedMinutes: 18, distanceKm: 6.2, paymentType: "Cash", passengerRating: 4.8 },
-  { id: "sample-ride-haridwar", pickup: "Har Ki Pauri, Haridwar", destination: "Haridwar Railway Station", fare: 160, status: "requested", estimatedMinutes: 10, distanceKm: 3.1, paymentType: "Cash", passengerRating: 4.7 },
+  { id: "sample-ride-rishikesh", pickup: "Triveni Ghat, Rishikesh", destination: "Ram Jhula, Rishikesh", status: "searching", estimatedMinutes: 12, distanceKm: 4.5, paymentType: "Cash", passengerRating: 4.5 },
+  { id: "sample-ride-dehradun", pickup: "Clock Tower, Dehradun", destination: "ISBT Dehradun", status: "searching", estimatedMinutes: 18, distanceKm: 6.2, paymentType: "Cash", passengerRating: 4.8 },
+  { id: "sample-ride-haridwar", pickup: "Har Ki Pauri, Haridwar", destination: "Haridwar Railway Station", status: "searching", estimatedMinutes: 10, distanceKm: 3.1, paymentType: "Cash", passengerRating: 4.7 },
 ];
 
 const previewHistory: Ride[] = [
-  { id: "history-1", pickup: "Lakshman Jhula, Rishikesh", destination: "Triveni Ghat, Rishikesh", fare: 210, status: "completed", requestedAt: new Date().toISOString() },
-  { id: "history-2", pickup: "Rishikesh Bus Stand", destination: "Tapovan, Rishikesh", fare: 145, status: "completed", requestedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
-  { id: "history-3", pickup: "Har Ki Pauri, Haridwar", destination: "Railway Station, Haridwar", fare: 160, status: "cancelled", requestedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString() },
+  { id: "history-1", pickup: "Lakshman Jhula, Rishikesh", destination: "Triveni Ghat, Rishikesh", status: "completed", requestedAt: new Date().toISOString() },
+  { id: "history-2", pickup: "Rishikesh Bus Stand", destination: "Tapovan, Rishikesh", status: "completed", requestedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+  { id: "history-3", pickup: "Har Ki Pauri, Haridwar", destination: "Railway Station, Haridwar", status: "cancelled", requestedAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString() },
 ];
 
 function formatRideDate(value?: string): string {
@@ -182,11 +182,6 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [busyRide, setBusyRide] = useState("");
   const [completedRides, setCompletedRides] = useState(0);
   const [cancelledRides, setCancelledRides] = useState(0);
-  const [todayFareEstimate, setTodayFareEstimate] = useState<number>();
-  const [todayCompletedRides, setTodayCompletedRides] = useState<number>();
-  const [todayEarnings, setTodayEarnings] = useState<number>();
-  const [totalEarnings, setTotalEarnings] = useState<number>();
-  const [statsLoaded, setStatsLoaded] = useState(false);
   const [rideHistory, setRideHistory] = useState<Ride[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyProblem, setHistoryProblem] = useState("");
@@ -208,7 +203,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [mapPlace, setMapPlace] = useState<MapPlace>(preview ? "Rishikesh" : "Live");
   const approved = driver?.profileStatus === "approved";
   const online = preview ? previewOnline : driver?.availabilityStatus === "online";
-  const liveActiveRide = useMemo(() => activeRides.find((ride) => ["accepted", "driver_arriving", "driver_arrived", "in_progress"].includes(ride.status)), [activeRides]);
+  const liveActiveRide = useMemo(() => activeRides.find((ride) => ["accepted", "in_progress"].includes(ride.status)), [activeRides]);
   const activeRide = preview ? previewActiveRide : liveActiveRide;
   const matchingRides = rides.filter((ride) => !passedRideIds.includes(ride.id));
   const offeredRide = activeRide || !online || !approved || activeTab !== "home" ? null : matchingRides[0] ?? null;
@@ -331,17 +326,6 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
     if (preview) {
       setCompletedRides(previewDriver.completedRides);
       setCancelledRides(2);
-      setTodayFareEstimate(previewHistory.reduce((total, ride) => (
-        ride.status === "completed" ? total + (ride.fare ?? 0) : total
-      ), 0));
-      setTodayEarnings(previewHistory.reduce((total, ride) => (
-        ride.status === "completed" ? total + (ride.fare ?? 0) : total
-      ), 0));
-      setTotalEarnings(previewHistory.reduce((total, ride) => (
-        ride.status === "completed" ? total + (ride.fare ?? 0) : total
-      ), 0));
-      setTodayCompletedRides(2);
-      setStatsLoaded(true);
       return;
     }
     if (!driver?.uid) return;
@@ -349,20 +333,13 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
     const refresh = async () => {
       try {
         const stats = await actions.fetchStats();
-        const earnings = await actions.fetchEarnings();
         if (active) {
           setCompletedRides(stats.completed_rides);
           setCancelledRides(stats.cancelled_rides);
-          setTodayFareEstimate(stats.today_fare_estimate);
-          setTodayCompletedRides(stats.today_completed_rides);
-          setTodayEarnings(earnings.today_earnings);
-          setTotalEarnings(earnings.total_earnings);
-          setStatsLoaded(true);
         }
       } catch (error) {
         if (active) {
           setProblem(error instanceof Error ? error.message : "Driver stats could not be loaded.");
-          setStatsLoaded(true);
         }
       }
     };
@@ -372,7 +349,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
       active = false;
       clearInterval(timer);
     };
-  }, [actions.fetchStats, actions.fetchEarnings, driver?.uid, preview]);
+  }, [actions.fetchStats, driver?.uid, preview]);
 
   useEffect(() => {
     if (activeTab !== "trips") return;
@@ -505,7 +482,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
     }
   }
 
-  async function updateRide(rideId: string, status: string) {
+  async function updateRide(rideId: string, status: RideStatus) {
     if (preview) {
       setPreviewActiveRide((ride) => ride?.id === rideId ? { ...ride, status } : ride);
       if (status === "completed") setPreviewActiveRide(null);
@@ -646,11 +623,6 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   if (sessionLoading) return <SafeAreaView style={styles.loader}><ActivityIndicator color={yellow} size="large" /></SafeAreaView>;
   if (!driver) return <Redirect href="/" />;
 
-  const earnings = preview
-    ? previewHistory.reduce((total, ride) => ride.status === "completed" ? total + (ride.fare ?? 0) : total, 0)
-    : (todayEarnings ?? todayFareEstimate);
-  const todayRides = preview ? 2 : todayCompletedRides;
-
   return (
     <SafeAreaView style={dashboardStyles.safe}>
       <View style={dashboardStyles.stage}>
@@ -700,11 +672,8 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
 
         <View pointerEvents="box-none" style={dashboardStyles.topOverlay}>
           <View style={dashboardStyles.earningsCard}>
-            <View style={dashboardStyles.earningsCopy}>
-              <Text style={dashboardStyles.earningsLabel}>{preview ? "Sample fare estimates" : "Today’s estimated fares"}</Text>
-              <Text style={dashboardStyles.ridesPill}>{todayRides === undefined ? "Trips loading" : `${todayRides} trips today`}</Text>
-            </View>
-            <Text style={dashboardStyles.earningsValue}>{earnings === undefined ? "N/A" : `~₹${earnings.toFixed(2)}`}</Text>
+            <Text style={dashboardStyles.earningsLabel}>Pricing not configured</Text>
+            <Text style={dashboardStyles.panelHint}>Fares and earnings are unavailable until official pricing rules are published.</Text>
           </View>
         </View>
 
@@ -815,10 +784,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                 <Text style={dashboardStyles.sheetTitle}>Ride detail</Text>
                 <View style={dashboardStyles.completedBadge}><Text style={dashboardStyles.completedText}>{activeRide.status.replace("_", " ").toUpperCase()}</Text></View>
               </View>
-              <View style={dashboardStyles.detailFareRow}>
-                <Text style={dashboardStyles.detailFare}>{activeRide.fare === undefined ? "₹ —" : `₹${activeRide.fare.toFixed(2)}`}</Text>
-                <Text style={dashboardStyles.detailDate}>Active ride</Text>
-              </View>
+              <Text style={dashboardStyles.detailDate}>Active ride · fare unavailable</Text>
               <View style={dashboardStyles.tripFacts}>
                 <View style={dashboardStyles.tripFact}><Text style={dashboardStyles.factLabel}>TIME</Text><Text style={dashboardStyles.factValue}>{activeRide.estimatedMinutes ? `${activeRide.estimatedMinutes} min` : "—"}</Text></View>
                 <View style={dashboardStyles.tripFact}><Text style={dashboardStyles.factLabel}>LENGTH</Text><Text style={dashboardStyles.factValue}>{activeRide.distanceKm ? `${activeRide.distanceKm} km` : "—"}</Text></View>
@@ -849,22 +815,14 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                 style={[dashboardStyles.primaryAction, busyRide === activeRide.id && { opacity: 0.6 }]}
                 disabled={busyRide === activeRide.id}
                 onPress={() => void updateRide(activeRide.id, activeRide.status === "accepted"
-                  ? "driver_arriving"
-                  : activeRide.status === "driver_arriving"
-                    ? "driver_arrived"
-                    : activeRide.status === "driver_arrived"
-                      ? "in_progress"
-                      : "completed")}
+                  ? "in_progress"
+                  : "completed")}
               >
                 {busyRide === activeRide.id ? <ActivityIndicator color={white} /> : (
                   <Text style={dashboardStyles.primaryActionText}>
                     {activeRide.status === "accepted"
-                      ? "On my way"
-                      : activeRide.status === "driver_arriving"
-                        ? "I’ve arrived"
-                        : activeRide.status === "driver_arrived"
-                          ? "Pick Up Passenger / Start Ride"
-                          : "End Ride"}
+                      ? "Pick Up Passenger / Start Ride"
+                      : "End Ride"}
                   </Text>
                 )}
               </Pressable>
@@ -876,14 +834,17 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
               <View style={dashboardStyles.offerHeader}>
                 <View style={dashboardStyles.countdownCircle}><Text style={dashboardStyles.countdownText}>{secondsLeft}</Text></View>
                 <View style={dashboardStyles.offerFareBlock}>
-                  <Text style={dashboardStyles.offerFare}>{offeredRide.fare === undefined ? "₹ —" : `₹${offeredRide.fare.toFixed(2)}`}</Text>
-                  <Text style={dashboardStyles.offerMeta}>{offeredRide.estimatedMinutes ? `${offeredRide.estimatedMinutes} min` : "Trip offer"}{offeredRide.distanceKm ? ` · ${offeredRide.distanceKm} km` : ""}</Text>
+                  <Text style={dashboardStyles.offerMeta}>Fare unavailable</Text>
+                  <Text style={dashboardStyles.offerMeta}>
+                    {typeof offeredRide.distanceKm === "number" ? `Approx. ${offeredRide.distanceKm.toFixed(1)} km` : "Distance unavailable"}
+                    {typeof offeredRide.estimatedMinutes === "number" ? ` · approx. ${offeredRide.estimatedMinutes} min to pickup` : ""}
+                  </Text>
                 </View>
                 <Pressable accessibilityRole="button" accessibilityLabel="Pass on ride" disabled={Boolean(busyRide)} style={dashboardStyles.passButton} onPress={() => void rejectRide(offeredRide.id)}>
                   <Text style={dashboardStyles.passText}>Pass</Text><MaterialCommunityIcons name="close" size={18} color={white} />
                 </Pressable>
               </View>
-              <Text style={dashboardStyles.paymentLine}>{offeredRide.paymentType ?? "Payment details on trip"}{offeredRide.passengerRating ? `  ·  ★ ${offeredRide.passengerRating.toFixed(1)}` : ""}</Text>
+              <Text style={dashboardStyles.paymentLine}>Pickup estimate is approximate.</Text>
               <View style={dashboardStyles.offerRoute}>
                 <View style={dashboardStyles.routeStops}><View style={dashboardStyles.pickupDot} /><View style={dashboardStyles.routeStem} /><View style={dashboardStyles.dropDot} /></View>
                 <View style={dashboardStyles.routeAddresses}>
@@ -912,10 +873,9 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
           <View pointerEvents="box-none" style={dashboardStyles.bottomOverlay}>
             <View style={dashboardStyles.tabPanel}>
               {activeTab === "earnings" ? <>
-                <Text style={dashboardStyles.panelEyebrow}>{preview ? "SAMPLE · FARE ESTIMATE" : "FARE ESTIMATE"}</Text>
-                <Text style={dashboardStyles.panelTitle}>Today’s completed fares</Text>
-                <Text style={dashboardStyles.panelAmount}>{!statsLoaded ? "Loading…" : earnings === undefined ? "Unavailable" : `~₹${earnings.toFixed(2)}`}</Text>
-                <Text style={dashboardStyles.panelHint}>{!statsLoaded ? "Loading today’s trip totals." : earnings === undefined ? "Today’s fare estimates are unavailable." : `${todayRides ?? 0} completed trips · Estimate only, not a payout.`}</Text>
+                <Text style={dashboardStyles.panelEyebrow}>PRICING</Text>
+                <Text style={dashboardStyles.panelTitle}>Fares and earnings unavailable</Text>
+                <Text style={dashboardStyles.panelHint}>Official pricing rules have not been provided yet.</Text>
                 <View style={dashboardStyles.performanceStats}>
                   <View style={dashboardStyles.performanceStat}>
                     <Text style={dashboardStyles.performanceValue}>{completedRides}</Text>
@@ -950,7 +910,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                         <Text numberOfLines={1} style={dashboardStyles.historyDestination}>{ride.destination}</Text>
                         <Text style={dashboardStyles.historyDate}>{formatRideDate(ride.completedAt ?? ride.requestedAt)}</Text>
                       </View>
-                      <Text style={dashboardStyles.historyFare}>{ride.fare === undefined ? "—" : `~₹${ride.fare.toFixed(0)}`}</Text>
+                      <Text style={dashboardStyles.historyFare}>Fare unavailable</Text>
                     </View>
                   ))}
                 </ScrollView>
@@ -985,7 +945,7 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
           <View style={dashboardStyles.bottomTabs}>
             {([
               ["home", "home-variant", "Home"],
-              ["earnings", "chart-bar", "Earnings"],
+              ["earnings", "chart-bar", "Pricing"],
               ["trips", "car-multiple", "Trips"],
               ["alerts", "shield-check-outline", "Safety"],
               ["profile", "account-outline", "Profile"],
