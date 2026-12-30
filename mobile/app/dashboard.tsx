@@ -169,6 +169,14 @@ function formatRideDate(value?: string): string {
   return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleDateString();
 }
 
+function formatInr(value: number): string {
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
 export default function DashboardScreen({ preview = false }: { preview?: boolean }) {
   const { driver: sessionDriver, loading: sessionLoading, logout, register: actions, refreshDriver } = useSession();
   const driver = sessionDriver ?? (preview ? previewDriver : null);
@@ -182,6 +190,8 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
   const [busyRide, setBusyRide] = useState("");
   const [completedRides, setCompletedRides] = useState(0);
   const [cancelledRides, setCancelledRides] = useState(0);
+  const [todayEarnings, setTodayEarnings] = useState(0);
+  const [totalEarnings, setTotalEarnings] = useState(0);
   const [rideHistory, setRideHistory] = useState<Ride[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyProblem, setHistoryProblem] = useState("");
@@ -336,6 +346,8 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
         if (active) {
           setCompletedRides(stats.completed_rides);
           setCancelledRides(stats.cancelled_rides);
+          setTodayEarnings(stats.today_earnings ?? 0);
+          setTotalEarnings(stats.total_earnings ?? 0);
         }
       } catch (error) {
         if (active) {
@@ -490,8 +502,22 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
     }
     setBusyRide(rideId);
     try {
-      await actions.updateRide(rideId, status);
+      const updatedRide = await actions.updateRide(rideId, status);
       await refreshDriver();
+      if (status === "completed") {
+        const finalFare = updatedRide.finalFare;
+        if (typeof finalFare === "number") {
+          Alert.alert(
+            "Ride completed",
+            `Collect ${formatInr(finalFare)} externally (Cash / UPI).`,
+          );
+        } else {
+          Alert.alert(
+            "Ride completed",
+            "Payment is collected externally (Cash / UPI), but the final fare could not be loaded.",
+          );
+        }
+      }
     } catch (error) {
       Alert.alert("Ride status not updated", error instanceof Error ? error.message : "Please try again.");
     } finally {
@@ -672,8 +698,11 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
 
         <View pointerEvents="box-none" style={dashboardStyles.topOverlay}>
           <View style={dashboardStyles.earningsCard}>
-            <Text style={dashboardStyles.earningsLabel}>Pricing not configured</Text>
-            <Text style={dashboardStyles.panelHint}>Fares and earnings are unavailable until official pricing rules are published.</Text>
+            <View style={dashboardStyles.earningsCopy}>
+              <Text style={dashboardStyles.earningsLabel}>Today · externally collected</Text>
+              <Text style={dashboardStyles.panelHint}>Cash / Direct UPI to you</Text>
+            </View>
+            <Text style={dashboardStyles.earningsValue}>{formatInr(todayEarnings)}</Text>
           </View>
         </View>
 
@@ -784,12 +813,18 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                 <Text style={dashboardStyles.sheetTitle}>Ride detail</Text>
                 <View style={dashboardStyles.completedBadge}><Text style={dashboardStyles.completedText}>{activeRide.status.replace("_", " ").toUpperCase()}</Text></View>
               </View>
-              <Text style={dashboardStyles.detailDate}>Active ride · fare unavailable</Text>
+              <Text style={dashboardStyles.detailDate}>
+                {activeRide.status === "in_progress" ? "Ride in progress" : "Accepted ride"}
+                {typeof activeRide.estimatedFare === "number" ? ` · estimate ${formatInr(activeRide.estimatedFare)}` : ""}
+              </Text>
               <View style={dashboardStyles.tripFacts}>
-                <View style={dashboardStyles.tripFact}><Text style={dashboardStyles.factLabel}>TIME</Text><Text style={dashboardStyles.factValue}>{activeRide.estimatedMinutes ? `${activeRide.estimatedMinutes} min` : "—"}</Text></View>
+                <View style={dashboardStyles.tripFact}><Text style={dashboardStyles.factLabel}>TIME</Text><Text style={dashboardStyles.factValue}>{activeRide.durationMin ? `${activeRide.durationMin} min` : "—"}</Text></View>
                 <View style={dashboardStyles.tripFact}><Text style={dashboardStyles.factLabel}>LENGTH</Text><Text style={dashboardStyles.factValue}>{activeRide.distanceKm ? `${activeRide.distanceKm} km` : "—"}</Text></View>
-                <View style={dashboardStyles.tripFact}><Text style={dashboardStyles.factLabel}>PAYMENT</Text><Text style={dashboardStyles.factValue}>{activeRide.paymentType ?? "—"}</Text></View>
+                <View style={dashboardStyles.tripFact}><Text style={dashboardStyles.factLabel}>PAYMENT</Text><Text style={dashboardStyles.factValue}>Cash / UPI</Text></View>
               </View>
+              {typeof activeRide.finalFare === "number" ? (
+                <Text style={dashboardStyles.panelHint}>Final fare: {formatInr(activeRide.finalFare)}</Text>
+              ) : null}
               <View style={dashboardStyles.routeDetails}>
                 <View style={dashboardStyles.routeStops}>
                   <View style={dashboardStyles.pickupDot} /><View style={dashboardStyles.routeStem} /><View style={dashboardStyles.dropDot} />
@@ -834,17 +869,19 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
               <View style={dashboardStyles.offerHeader}>
                 <View style={dashboardStyles.countdownCircle}><Text style={dashboardStyles.countdownText}>{secondsLeft}</Text></View>
                 <View style={dashboardStyles.offerFareBlock}>
-                  <Text style={dashboardStyles.offerMeta}>Fare unavailable</Text>
                   <Text style={dashboardStyles.offerMeta}>
-                    {typeof offeredRide.distanceKm === "number" ? `Approx. ${offeredRide.distanceKm.toFixed(1)} km` : "Distance unavailable"}
-                    {typeof offeredRide.estimatedMinutes === "number" ? ` · approx. ${offeredRide.estimatedMinutes} min to pickup` : ""}
+                    {typeof offeredRide.estimatedFare === "number" ? `Estimated fare ${formatInr(offeredRide.estimatedFare)}` : "Fare estimate unavailable"}
+                  </Text>
+                  <Text style={dashboardStyles.offerMeta}>
+                    {typeof offeredRide.distanceKm === "number" ? `Trip ${offeredRide.distanceKm.toFixed(1)} km` : "Trip distance unavailable"}
+                    {typeof offeredRide.pickupEtaMinutes === "number" ? ` · ${offeredRide.pickupEtaMinutes} min to pickup` : ""}
                   </Text>
                 </View>
                 <Pressable accessibilityRole="button" accessibilityLabel="Pass on ride" disabled={Boolean(busyRide)} style={dashboardStyles.passButton} onPress={() => void rejectRide(offeredRide.id)}>
                   <Text style={dashboardStyles.passText}>Pass</Text><MaterialCommunityIcons name="close" size={18} color={white} />
                 </Pressable>
               </View>
-              <Text style={dashboardStyles.paymentLine}>Pickup estimate is approximate.</Text>
+              <Text style={dashboardStyles.paymentLine}>Collect payment directly (Cash / UPI) after the ride.</Text>
               <View style={dashboardStyles.offerRoute}>
                 <View style={dashboardStyles.routeStops}><View style={dashboardStyles.pickupDot} /><View style={dashboardStyles.routeStem} /><View style={dashboardStyles.dropDot} /></View>
                 <View style={dashboardStyles.routeAddresses}>
@@ -874,17 +911,18 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
             <View style={dashboardStyles.tabPanel}>
               {activeTab === "earnings" ? <>
                 <Text style={dashboardStyles.panelEyebrow}>PRICING</Text>
-                <Text style={dashboardStyles.panelTitle}>Fares and earnings unavailable</Text>
-                <Text style={dashboardStyles.panelHint}>Official pricing rules have not been provided yet.</Text>
+                <Text style={dashboardStyles.panelTitle}>External ride earnings</Text>
+                <Text style={dashboardStyles.panelAmount}>{formatInr(totalEarnings)}</Text>
+                <Text style={dashboardStyles.panelHint}>Final fares are collected directly from passengers in Cash / UPI.</Text>
                 <View style={dashboardStyles.performanceStats}>
                   <View style={dashboardStyles.performanceStat}>
-                    <Text style={dashboardStyles.performanceValue}>{completedRides}</Text>
-                    <Text style={dashboardStyles.performanceLabel}>COMPLETED</Text>
+                    <Text style={dashboardStyles.performanceValue}>{formatInr(todayEarnings)}</Text>
+                    <Text style={dashboardStyles.performanceLabel}>TODAY</Text>
                   </View>
                   <View style={dashboardStyles.performanceDivider} />
                   <View style={dashboardStyles.performanceStat}>
-                    <Text style={dashboardStyles.performanceValue}>{cancelledRides}</Text>
-                    <Text style={dashboardStyles.performanceLabel}>CANCELLED</Text>
+                    <Text style={dashboardStyles.performanceValue}>{completedRides}</Text>
+                    <Text style={dashboardStyles.performanceLabel}>COMPLETED</Text>
                   </View>
                 </View>
                 <Pressable style={dashboardStyles.historyLink} onPress={() => setActiveTab("trips")}>
@@ -910,7 +948,9 @@ export default function DashboardScreen({ preview = false }: { preview?: boolean
                         <Text numberOfLines={1} style={dashboardStyles.historyDestination}>{ride.destination}</Text>
                         <Text style={dashboardStyles.historyDate}>{formatRideDate(ride.completedAt ?? ride.requestedAt)}</Text>
                       </View>
-                      <Text style={dashboardStyles.historyFare}>Fare unavailable</Text>
+                      <Text style={dashboardStyles.historyFare}>
+                        {typeof ride.finalFare === "number" ? formatInr(ride.finalFare) : "—"}
+                      </Text>
                     </View>
                   ))}
                 </ScrollView>

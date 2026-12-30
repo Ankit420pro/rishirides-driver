@@ -51,7 +51,14 @@ export type Ride = {
   destinationCoordinates?: { latitude: number; longitude: number } | null;
   estimatedMinutes?: number;
   distanceKm?: number;
+  durationMin?: number;
+  pickupDistanceKm?: number;
+  pickupEtaMinutes?: number;
+  estimatedFare?: number;
+  finalFare?: number;
+  currency?: "INR";
   paymentType?: string;
+  paymentStatus?: string;
   passengerRating?: number;
   passengerName?: string;
   status: RideStatus;

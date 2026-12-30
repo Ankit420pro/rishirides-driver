@@ -17,12 +17,13 @@ Drivers sign in with the phone number and password registered in the shared back
 
 ## Ride flow
 
-- The canonical ride states are `searching`, `accepted`, `in_progress`, `completed`, `cancelled`, and `no_driver_found`. Offers include pickup/destination plus approximate straight-line pickup distance and ETA.
+- The canonical ride states are `searching`, `accepted`, `in_progress`, `completed`, `cancelled`, and `no_driver_found`. Offers include pickup/destination, the server's INR estimated fare and trip distance/duration, plus approximate straight-line pickup distance and ETA.
 - Available offers poll `GET /api/rides/available`; connected drivers also receive authenticated WebSocket offer signals. Polling remains the fallback.
-- `POST /api/rides/{ride_id}/accept` only assigns the ride. The assigned driver starts it with `POST /api/rides/{ride_id}/start` from the explicit **Pick Up Passenger / Start Ride** action, then ends it with `POST /api/rides/{ride_id}/complete`.
+- `POST /api/rides/{ride_id}/accept` only assigns the ride. The assigned driver starts it with `POST /api/rides/{ride_id}/start` from the explicit **Pick Up Passenger / Start Ride** action, then ends it with `POST /api/rides/{ride_id}/complete`. The completion summary prompts **Collect ₹<finalFare> externally (Cash / UPI)**.
 - While online or on an active ride, location is sent to the shared backend. During a ride it is relayed over the authenticated `/api/ws/rides/{ride_id}` channel. Only the assigned driver and passenger can read/publish ride locations; the passenger app controls whether its own location is shared.
 - Unaccepted rides time out after five minutes by default. Search radius expands from 2 km to 10 km during `RIDE_REQUEST_TIMEOUT_SECONDS` (configurable in the backend); if nobody accepts, the status becomes `no_driver_found`.
-- Fares and earnings are intentionally unavailable until official pricing rules are supplied. Trip history contains ride state and route only.
+- The shared backend requires coordinates for both pickup and destination within its configurable Rishikesh service radius; missing coordinates or out-of-area points return HTTP 400. In the Flutter passenger app, enter a destination name and choose its pin on the map before booking.
+- Fare rates are configured in the shared backend with `BASE_FARE`, `PER_KM_RATE`, `PER_MIN_RATE`, and `MINIMUM_FARE`, all in INR. Final fare is based on tracked trip distance/duration when available and otherwise uses the estimate. The completed ride record is the idempotent source for driver earnings; passengers pay the driver directly in cash or UPI.
 - Safety status shows driver approval and on-device map location availability. Emergency calling and in-app support are not connected.
 - The web map uses OpenStreetMap tiles via Leaflet; native maps use the same OSM tile source through `react-native-maps`. Attribution is displayed in-app.
 - The driver map is constrained to Uttarakhand's rectangular geographic extent (not a state-shaped mask). Place search uses Photon/OpenStreetMap for typo-tolerant place lookup, with category shortcuts for schools, hospitals, restaurants, cafes, historical sites and police. Results are filtered to Uttarakhand; selecting one recenters the map and marks it. Use the existing OpenStreetMap attribution and keep public Photon searches occasional.

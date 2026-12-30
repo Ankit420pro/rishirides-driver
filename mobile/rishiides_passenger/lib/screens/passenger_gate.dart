@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:intl/intl.dart';
 
 import '../services/passenger_service.dart';
 
@@ -95,7 +98,8 @@ class _PassengerGateState extends State<PassengerGate> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.local_taxi, size: 64, color: Color(0xFF135D55)),
+                  const Icon(Icons.local_taxi,
+                      size: 64, color: Color(0xFF135D55)),
                   const SizedBox(height: 10),
                   const Text(
                     'Rishiides Passenger',
@@ -156,10 +160,15 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
   final pickup = TextEditingController();
   final destination = TextEditingController();
   Position? currentPosition;
+  LatLng? destinationPosition;
   Map<String, dynamic>? activeRide;
   Map<String, dynamic>? rideLocation;
   Map<String, dynamic>? rideDriver;
   Timer? pollTimer;
+  WebSocket? rideSocket;
+  StreamSubscription<Position>? passengerPositionSubscription;
+  bool connectingRideSocket = false;
+  bool selectingDestination = false;
   GoogleMapController? mapController;
   bool booking = false;
   int passengerCount = 1;
@@ -196,6 +205,11 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
       _toast('Add pickup, destination and location permission.');
       return;
     }
+    if (destinationPosition == null) {
+      _toast(
+          'Choose the destination point on the map to verify the service area.');
+      return;
+    }
     setState(() => booking = true);
     try {
       final ride = await widget.service.requestRide(
@@ -203,12 +217,15 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
         pickupLatitude: currentPosition!.latitude,
         pickupLongitude: currentPosition!.longitude,
         destination: destination.text.trim(),
+        destinationLatitude: destinationPosition!.latitude,
+        destinationLongitude: destinationPosition!.longitude,
         passengerCount: passengerCount,
         luggageCount: luggageCount,
       );
       if (!mounted) return;
       setState(() => activeRide = ride);
       _startPolling();
+      unawaited(_connectRideUpdates(ride['id'] as String));
       _toast('Searching for a nearby driver');
     } catch (error) {
       _toast(error.toString());
@@ -219,7 +236,8 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
 
   void _startPolling() {
     pollTimer?.cancel();
-    pollTimer = Timer.periodic(const Duration(seconds: 4), (_) => _refreshRide());
+    pollTimer =
+        Timer.periodic(const Duration(seconds: 4), (_) => _refreshRide());
   }
 
   Future<void> _refreshRide() async {
@@ -237,14 +255,118 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
       if (!mounted) return;
       setState(() {
         activeRide = updated;
-        rideLocation = location;
+        rideLocation = location?['driver_location'] is Map<String, dynamic>
+            ? location!['driver_location'] as Map<String, dynamic>
+            : null;
         rideDriver = driver;
       });
-      if (updated['ride_status'] == 'completed' ||
-          updated['ride_status'] == 'cancelled') {
+      final status = updated['ride_status'];
+      if (status == 'accepted' || status == 'in_progress') {
+        unawaited(_connectRideUpdates(rideId));
+        _startPassengerLocationStream();
+      }
+      if (status == 'completed' ||
+          status == 'cancelled' ||
+          status == 'no_driver_found') {
         pollTimer?.cancel();
+        passengerPositionSubscription?.cancel();
+        passengerPositionSubscription = null;
+        await rideSocket?.close();
+        rideSocket = null;
       }
     } catch (_) {}
+  }
+
+  Future<void> _connectRideUpdates(String rideId) async {
+    if (rideSocket != null || connectingRideSocket) return;
+    connectingRideSocket = true;
+    try {
+      final token = await widget.service.getToken();
+      if (token == null) throw Exception('Please log in again');
+      final socket = await widget.service.connectRideUpdates(rideId);
+      if (!mounted || activeRide?['id'] != rideId) {
+        await socket.close();
+        return;
+      }
+      rideSocket = socket;
+      socket.listen(_handleRideSocketMessage);
+      socket.add(jsonEncode({'type': 'authenticate', 'token': token}));
+    } catch (error) {
+      if (mounted) _toast('Live ride updates unavailable: $error');
+    } finally {
+      connectingRideSocket = false;
+    }
+  }
+
+  void _handleRideSocketMessage(dynamic rawMessage) {
+    if (rawMessage is! String) return;
+    try {
+      final message = jsonDecode(rawMessage);
+      if (message is! Map<String, dynamic>) return;
+      final type = message['type'];
+      if (type == 'authenticated') {
+        rideSocket?.add(jsonEncode({'type': 'ride:location:subscribe'}));
+        if (activeRide?['ride_status'] == 'accepted' ||
+            activeRide?['ride_status'] == 'in_progress') {
+          _startPassengerLocationStream();
+        }
+      }
+      if (type == 'ride:accepted') {
+        unawaited(_refreshRide());
+      }
+      if (type == 'ride:location:updated' &&
+          message['location'] is Map<String, dynamic>) {
+        final location = Map<String, dynamic>.from(message['location'] as Map);
+        if (!mounted) return;
+        setState(() {
+          if (message['role'] == 'driver') rideLocation = location;
+        });
+      }
+      if (type == 'ride:completed' && message['finalFare'] is num) {
+        if (!mounted) return;
+        setState(() {
+          activeRide = {
+            ...?activeRide,
+            'ride_status': 'completed',
+            'finalFare': (message['finalFare'] as num).toDouble(),
+          };
+        });
+        unawaited(_refreshRide());
+      }
+      if (type == 'ride:no_driver_found' || type == 'ride:cancelled') {
+        unawaited(_refreshRide());
+      }
+    } on FormatException {
+      _toast('The ride service sent an invalid live update.');
+    }
+  }
+
+  void _startPassengerLocationStream() {
+    if (passengerPositionSubscription != null) return;
+    final activeSocket = rideSocket;
+    if (activeSocket == null || activeSocket.readyState != WebSocket.open)
+      return;
+    void publish(Position position) {
+      if (activeSocket.readyState != WebSocket.open) return;
+      activeSocket.add(jsonEncode({
+        'type': 'passenger:location:update',
+        'location': {
+          'latitude': position.latitude,
+          'longitude': position.longitude,
+        },
+      }));
+    }
+
+    final position = currentPosition;
+    if (position != null) publish(position);
+    passengerPositionSubscription = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 10,
+      ),
+    ).listen(publish, onError: (Object error) {
+      if (mounted) _toast('Passenger location sharing stopped: $error');
+    });
   }
 
   Future<void> _cancelRide() async {
@@ -265,9 +387,21 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
     );
   }
 
+  void _selectDestination(LatLng position) {
+    setState(() {
+      destinationPosition = position;
+      selectingDestination = false;
+      if (destination.text.trim().isEmpty) {
+        destination.text = 'Map destination';
+      }
+    });
+  }
+
   @override
   void dispose() {
     pollTimer?.cancel();
+    passengerPositionSubscription?.cancel();
+    rideSocket?.close();
     pickup.dispose();
     destination.dispose();
     super.dispose();
@@ -288,6 +422,14 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
         markerId: const MarkerId('pickup'),
         position: LatLng(position.latitude, position.longitude),
         infoWindow: const InfoWindow(title: 'Pickup'),
+      ));
+    }
+    if (destinationPosition != null) {
+      markers.add(Marker(
+        markerId: const MarkerId('destination'),
+        position: destinationPosition!,
+        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
+        infoWindow: const InfoWindow(title: 'Destination'),
       ));
     }
     final location = rideLocation;
@@ -323,6 +465,7 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
               markers: markers,
               myLocationEnabled: true,
               myLocationButtonEnabled: true,
+              onTap: selectingDestination ? _selectDestination : null,
               onMapCreated: (controller) => mapController = controller,
             ),
           ),
@@ -332,12 +475,13 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
             decoration: const BoxDecoration(
               color: Colors.white,
               boxShadow: [
-                BoxShadow(color: Colors.black12, blurRadius: 12, offset: Offset(0, -3)),
+                BoxShadow(
+                    color: Colors.black12,
+                    blurRadius: 12,
+                    offset: Offset(0, -3)),
               ],
             ),
-            child: ride == null
-                ? _bookingForm()
-                : _activeRideCard(status),
+            child: ride == null ? _bookingForm() : _activeRideCard(status),
           ),
         ],
       ),
@@ -362,6 +506,31 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
             labelText: 'Destination',
             border: OutlineInputBorder(),
           ),
+          onChanged: (_) {
+            if (destinationPosition != null) {
+              setState(() => destinationPosition = null);
+            }
+          },
+        ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: booking
+                ? null
+                : () => setState(
+                      () => selectingDestination = !selectingDestination,
+                    ),
+            icon: Icon(
+              selectingDestination ? Icons.close : Icons.place_outlined,
+            ),
+            label: Text(
+              selectingDestination
+                  ? 'Tap the map above to set destination'
+                  : destinationPosition == null
+                      ? 'Choose destination on map'
+                      : 'Change destination pin',
+            ),
+          ),
         ),
         const SizedBox(height: 8),
         Row(
@@ -371,9 +540,11 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
                 value: passengerCount,
                 decoration: const InputDecoration(labelText: 'Passengers'),
                 items: List.generate(8, (index) => index + 1)
-                    .map((count) => DropdownMenuItem(value: count, child: Text('$count')))
+                    .map((count) =>
+                        DropdownMenuItem(value: count, child: Text('$count')))
                     .toList(),
-                onChanged: (value) => setState(() => passengerCount = value ?? 1),
+                onChanged: (value) =>
+                    setState(() => passengerCount = value ?? 1),
               ),
             ),
             const SizedBox(width: 8),
@@ -382,7 +553,8 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
                 value: luggageCount,
                 decoration: const InputDecoration(labelText: 'Luggage'),
                 items: List.generate(11, (index) => index)
-                    .map((count) => DropdownMenuItem(value: count, child: Text('$count')))
+                    .map((count) =>
+                        DropdownMenuItem(value: count, child: Text('$count')))
                     .toList(),
                 onChanged: (value) => setState(() => luggageCount = value ?? 0),
               ),
@@ -403,32 +575,73 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
 
   Widget _activeRideCard(String? status) {
     final ride = activeRide!;
-    final driver = rideDriver?['driver'] as Map<String, dynamic>? ?? rideDriver?['driver'];
     final title = switch (status) {
-      'requested' => 'Searching for a driver',
+      'searching' || 'requested' => 'Searching for a driver',
       'accepted' => 'Driver accepted your ride',
       'driver_arriving' => 'Driver is arriving',
       'in_progress' => 'Your ride is in progress',
       'completed' => 'Ride completed',
       'cancelled' => 'Ride cancelled',
+      'no_driver_found' => 'No driver found',
       _ => 'Ride status: ${status ?? 'unknown'}',
     };
+    final driverValue = rideDriver?['driver'] is Map
+        ? rideDriver!['driver'] as Map
+        : rideDriver;
+    final estimatedFare = ride['estimatedFare'] ??
+        ride['estimated_fare'] ??
+        ride['fare_estimate'];
+    final finalFare = ride['finalFare'] ?? ride['final_fare'];
+    final formatter = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        Text(title,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),
         Text('${ride['pickup_location']} → ${ride['destination']}'),
-        if (driver is Map && status != 'requested') ...[
+        if (estimatedFare is num && status != 'completed')
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Estimated fare: ${formatter.format(estimatedFare)}'
+              '${ride['distanceKm'] is num ? ' · ${(ride['distanceKm'] as num).toStringAsFixed(1)} km' : ''}',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+        if (status == 'completed' && finalFare is num)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Pay ${formatter.format(finalFare)} directly to driver (Cash / UPI).',
+              style: const TextStyle(
+                  fontWeight: FontWeight.bold, color: Color(0xFF135D55)),
+            ),
+          ),
+        if (status == 'no_driver_found')
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+                'No driver accepted within five minutes. Please try again.'),
+          ),
+        if (driverValue is Map &&
+            status != 'searching' &&
+            status != 'requested') ...[
           const SizedBox(height: 8),
-          Text('Driver: ${driver['full_name']}'),
-          Text('Vehicle: ${driver['vehicle_type']} • ${driver['vehicle_number']}'),
-          Text('Phone: ${driver['phone']}'),
+          Text('Driver: ${driverValue['name'] ?? driverValue['full_name']}'),
+          Text(
+              'Vehicle: ${driverValue['vehicle_type']} • ${driverValue['vehicle_number']}'),
+          Text('Phone: ${driverValue['phone']}'),
         ],
-        if (status == 'requested' || status == 'accepted' || status == 'driver_arriving')
+        if (status == 'searching' ||
+            status == 'requested' ||
+            status == 'accepted' ||
+            status == 'driver_arriving')
           TextButton(onPressed: _cancelRide, child: const Text('Cancel ride')),
-        if (status == 'completed' || status == 'cancelled')
+        if (status == 'completed' ||
+            status == 'cancelled' ||
+            status == 'no_driver_found')
           FilledButton(
             onPressed: () => setState(() {
               activeRide = null;

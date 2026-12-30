@@ -37,11 +37,23 @@ type ApiRide = {
   destination_coordinates?: { latitude: number; longitude: number } | null;
   pickup_distance_km?: number | null;
   pickup_eta_minutes?: number | null;
+  estimatedFare?: number | null;
+  estimated_fare?: number | null;
+  fare_estimate?: number | null;
+  finalFare?: number | null;
+  final_fare?: number | null;
+  distanceKm?: number | null;
+  distance_km?: number | null;
+  durationMin?: number | null;
+  duration_min?: number | null;
+  currency?: "INR";
   ride_status: RideStatus;
   driver_id?: string | null;
   passenger_name?: string | null;
   passenger_count?: number;
   payment_method?: string;
+  payment_status?: string;
+  paymentStatus?: string;
   requested_at?: string;
   accepted_at?: string | null;
   started_at?: string | null;
@@ -53,6 +65,9 @@ type DriverStats = {
   completed_rides: number;
   cancelled_rides: number;
   today_completed_rides: number;
+  today_earnings?: number;
+  total_earnings?: number;
+  currency?: "INR";
 };
 
 let cachedToken: string | null | undefined;
@@ -198,13 +213,20 @@ function toRide(value: ApiRide): Ride {
     pickupCoordinates: value.pickup_coordinates,
     destination: value.destination,
     destinationCoordinates: value.destination_coordinates,
-    distanceKm: value.pickup_distance_km ?? undefined,
-    estimatedMinutes: value.pickup_eta_minutes ?? undefined,
+    distanceKm: value.distanceKm ?? value.distance_km ?? undefined,
+    durationMin: value.durationMin ?? value.duration_min ?? undefined,
+    estimatedMinutes: value.durationMin ?? value.duration_min ?? undefined,
+    pickupDistanceKm: value.pickup_distance_km ?? undefined,
+    pickupEtaMinutes: value.pickup_eta_minutes ?? undefined,
+    estimatedFare: value.estimatedFare ?? value.estimated_fare ?? value.fare_estimate ?? undefined,
+    finalFare: value.finalFare ?? value.final_fare ?? undefined,
+    currency: value.currency ?? "INR",
     passengerName: value.passenger_name ?? undefined,
     status: value.ride_status,
     driverUid: value.driver_id ?? undefined,
     passengerCount: value.passenger_count,
     paymentType: value.payment_method,
+    paymentStatus: value.paymentStatus ?? value.payment_status,
     requestedAt: value.requested_at,
     acceptedAt: value.accepted_at ?? undefined,
     startedAt: value.started_at ?? undefined,
@@ -296,7 +318,7 @@ export async function connectDriverOffers(
     }
     if (typeof message !== "object" || message === null || !("type" in message)) return;
     if (message.type === "authenticated") onConnectionChange(true);
-    if (message.type === "ride:request:new" || message.type === "ride_available") onRideAvailable();
+    if (message.type === "ride:request:new" || message.type === "ride:accepted" || message.type === "ride_available") onRideAvailable();
   };
   socket.onerror = () => onConnectionChange(false);
   socket.onclose = () => onConnectionChange(false);

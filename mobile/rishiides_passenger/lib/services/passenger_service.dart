@@ -1,13 +1,15 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class PassengerService {
-  PassengerService({this.baseUrl = const String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000/api',
-  )});
+  PassengerService(
+      {this.baseUrl = const String.fromEnvironment(
+        'API_BASE_URL',
+        defaultValue: 'http://10.0.2.2:8000/api',
+      )});
 
   final String baseUrl;
   static const _tokenKey = 'rishiides.passenger.access-token';
@@ -34,7 +36,8 @@ class PassengerService {
       body: jsonEncode({'phone': phone, 'password': password}),
     );
     final data = _decode(response);
-    if (response.statusCode != 200) throw Exception(data['detail'] ?? 'Login failed');
+    if (response.statusCode != 200)
+      throw Exception(data['detail'] ?? 'Login failed');
     await saveToken(data['access_token'] as String);
     return data;
   }
@@ -52,26 +55,36 @@ class PassengerService {
     int luggageCount = 0,
   }) async {
     final body = <String, dynamic>{
-      'pickup_location': pickup,
-      'pickup_coordinates': {
-        'latitude': pickupLatitude,
-        'longitude': pickupLongitude,
+      'pickup': {
+        'label': pickup,
+        'coordinates': {
+          'latitude': pickupLatitude,
+          'longitude': pickupLongitude,
+        },
       },
-      'destination': destination,
+      'destination': {
+        'label': destination,
+      },
       'passenger_count': passengerCount,
       'luggage_count': luggageCount,
+      'payment_method': 'external',
     };
     if (destinationLatitude != null && destinationLongitude != null) {
-      body['destination_coordinates'] = {
+      (body['destination'] as Map<String, dynamic>)['coordinates'] = {
         'latitude': destinationLatitude,
         'longitude': destinationLongitude,
       };
     }
-    return _request('POST', '/rides', body: body);
+    final response = await _request('POST', '/rides/request', body: body);
+    final ride = response['ride'];
+    return ride is Map<String, dynamic> ? ride : response;
   }
 
-  Future<Map<String, dynamic>> ride(String rideId) async =>
-      _request('GET', '/rides/$rideId');
+  Future<Map<String, dynamic>> ride(String rideId) async {
+    final response = await _request('GET', '/rides/$rideId');
+    final ride = response['ride'];
+    return ride is Map<String, dynamic> ? ride : response;
+  }
 
   Future<Map<String, dynamic>> rideLocation(String rideId) async =>
       _request('GET', '/rides/$rideId/location');
@@ -82,8 +95,25 @@ class PassengerService {
   Future<Map<String, dynamic>> rideRoute(String rideId) async =>
       _request('GET', '/rides/$rideId/route');
 
-  Future<Map<String, dynamic>> cancelRide(String rideId) async =>
-      _request('POST', '/rides/$rideId/cancel');
+  Future<Map<String, dynamic>> cancelRide(String rideId) async {
+    final response = await _request('POST', '/rides/$rideId/cancel');
+    final ride = response['ride'];
+    return ride is Map<String, dynamic> ? ride : response;
+  }
+
+  Future<WebSocket> connectRideUpdates(
+    String rideId,
+  ) async {
+    final token = await getToken();
+    if (token == null) throw Exception('Please log in again');
+    final origin = baseUrl
+        .replaceFirst(RegExp(r'/api/?$'), '')
+        .replaceFirst(RegExp(r'^http'), 'ws');
+    final socket = await WebSocket.connect(
+      '$origin/api/ws/rides/${Uri.encodeComponent(rideId)}',
+    );
+    return socket;
+  }
 
   Future<Map<String, dynamic>> _request(
     String method,
