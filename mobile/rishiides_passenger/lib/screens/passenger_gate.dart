@@ -489,6 +489,11 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
   }
 
   Widget _bookingForm() {
+    final canBook = !booking &&
+        currentPosition != null &&
+        destinationPosition != null &&
+        pickup.text.trim().isNotEmpty &&
+        destination.text.trim().isNotEmpty;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -524,14 +529,22 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
               selectingDestination ? Icons.close : Icons.place_outlined,
             ),
             label: Text(
-              selectingDestination
-                  ? 'Tap the map above to set destination'
-                  : destinationPosition == null
-                      ? 'Choose destination on map'
-                      : 'Change destination pin',
+              destinationPosition == null
+                  ? 'Choose destination on map'
+                  : 'Change destination pin',
             ),
           ),
         ),
+        if (destinationPosition == null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              selectingDestination
+                  ? 'Tap the map above to set a destination within Rishikesh.'
+                  : 'A destination pin inside Rishikesh is required to book.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -565,7 +578,7 @@ class _PassengerBookingScreenState extends State<PassengerBookingScreen> {
         SizedBox(
           width: double.infinity,
           child: FilledButton(
-            onPressed: booking ? null : _requestRide,
+            onPressed: canBook ? _requestRide : null,
             child: Text(booking ? 'Booking...' : 'Book ride'),
           ),
         ),

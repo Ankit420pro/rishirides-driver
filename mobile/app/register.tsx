@@ -54,6 +54,16 @@ export default function RegistrationScreen() {
     }
   }
 
+  function goBack() {
+    if (step > 0) {
+      setStep((value) => value - 1);
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/login");
+    }
+  }
+
   async function sendOtp() {
     if (cooldown > 0) return;
     const valid = await trigger(["phone"]);
@@ -120,7 +130,7 @@ export default function RegistrationScreen() {
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView style={styles.registrationScreen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={styles.registrationHeader}>
-          <Pressable style={styles.backButton} onPress={step > 0 ? () => setStep((value) => value - 1) : () => router.back()}>
+          <Pressable style={styles.backButton} onPress={goBack}>
             <MaterialCommunityIcons name="arrow-left" size={22} color={navy} />
           </Pressable>
           <View style={styles.stepCount}><Text style={styles.stepCountText}>{step + 1} <Text style={styles.stepCountMuted}>/ 3</Text></Text></View>
