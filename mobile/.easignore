@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+.git/
+.env
+.env.*
+google-services.json
+GoogleService-Info.plist
+*.jks
+*.keystore
+*.pem
+*-service-account*.json
+firebase-service-account.json

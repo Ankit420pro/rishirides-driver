@@ -10,10 +10,20 @@ For shared passenger/driver rides, this Expo app connects to the FastAPI backend
 
 	```sh
 	npm install
-	npm start
+	npm start -- --dev-client --lan
 	```
 
 Drivers sign in with the phone number and password registered in the shared backend. Access and rotating refresh tokens are stored in SecureStore on native devices and local app storage on web. The driver profile must exist in the shared backend and be approved before ride offers can be received.
+
+## Android development build
+
+The native Google Sign-In module is not included in Expo Go. Build and install the internal development APK with EAS:
+
+```sh
+eas build -p android --profile development
+```
+
+The development profile points to the shared backend at `http://192.168.0.108:8000`. Update `eas.json` if the development machine's LAN address changes. After installing the APK, start Metro with `npm start -- --dev-client --lan` and keep the phone and computer on the same Wi-Fi network. `.easignore` excludes local environment and native credential files from the cloud build upload.
 
 ## Ride flow
 

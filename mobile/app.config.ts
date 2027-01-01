@@ -15,6 +15,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   userInterfaceStyle: "light",
   plugins: [
     "expo-router",
+    "expo-status-bar",
     "expo-font",
     "expo-secure-store",
     "@react-native-google-signin/google-signin",
