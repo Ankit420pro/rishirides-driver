@@ -11,6 +11,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   slug: "rishiides-driver",
   scheme: "rishiidesdriver",
   version: "1.0.0",
+  extra: {
+    ...config.extra,
+    eas: {
+      ...config.extra?.eas,
+      projectId: "4de14551-6f35-49f3-a597-56a51dce544c",
+    },
+  },
   orientation: "portrait",
   userInterfaceStyle: "light",
   plugins: [
